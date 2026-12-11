@@ -112,9 +112,10 @@ script inside the OMNeT++ MinGW/MSYS2 shell:
 .\run_all.ps1 demo     # opens Qtenv (needs a desktop session)
 ```
 
-`run_all.sh` targets are `build|demo|attacks|rogue|scale|rsa|slow|all`. Run
-`./run_all.sh rogue` to build and execute the isolated rogue-gateway test. The
-Run the flood/rate-limit experiment with `./run_all.sh dos` (Windows: `.\run_all.ps1 dos`); `all` also includes DoS and RogueGateway.
+`run_all.sh` targets are `build|demo|attacks|rogue|dos|scale|rsa|slow|all`.
+Run `./run_all.sh rogue` for the isolated rogue-gateway test, or
+`./run_all.sh dos` for the flood/rate-limit experiment (Windows:
+`./run_all.ps1 dos`). The `all` target includes both scenarios.
 Raw results land in `results/`; the analyser writes
 [`../results/simulation/summary.md`](../results/simulation/summary.md)
 and PNG charts next to it.
