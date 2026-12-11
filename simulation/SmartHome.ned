@@ -37,6 +37,7 @@ simple HomeGateway
         string credentialPolicy = default("perSession");  // perSession | shortLived
         double challengeLifetime @unit(s) = default(2s);
         double challengeMinInterval @unit(s) = default(100ms); // per-source REQ throttle
+        double sessionLifetime @unit(s) = default(12s); // keep aligned with IoTDevice.sessionDuration
         double revocationInterval @unit(s) = default(5s);
         double plausibleMax = default(100);          // sensor reading range check
         @signal[procDelay](type=simtime_t);
