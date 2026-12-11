@@ -28,7 +28,7 @@ caching, TA tracing and revocation.
 | `TrustedAuthority` | `TrustedAuthority.h/.cc` | Registration, pseudonym-credential issuance (§5.2), protected pseudonym→identity mapping used only for tracing (§5.5), revocation (§5.6). Wired backhaul to the gateway; never on the radio, never contacted per session. |
 | `HomeGateway` | `HomeGateway.cc` | Gateway verifier (§§5.3, 8): single CPU queue for challenge signing / M2 verification / data decryption; **cheap checks first** (pending challenge, nonce, revocation list, expiry, used pseudonym, cache lookup) before any RSA verification; credential cache keyed by a 4-byte tag; re-broadcasts the revocation list; reports implausible data to the TA. Also acts as the *NetworkMonitor*: it records per-kind decisions (`rx:<kind>:<result>` scalars), cache hits/misses, queue length and CPU utilisation. |
 | `IoTDevice` | `IoTDevice.cc` | Constrained device (§5): full M1–M4 state machine on its own slowed CPU queue, session timeouts/retries, AES-GCM protected telemetry, and the two credential policies of §9.6 (`perSession` vs `shortLived`). One device may take the `misbehaving` insider role. |
-| `Attacker` | `Attacker.cc` | Roles that map to §7.1: `forger` (impersonation with invented credentials), `replayer` (re-sends an overheard M2), `modifier` (alters an AES-GCM data packet after encryption). Ground-truth labels are used **only** for counting, never for decisions. |
+| `Attacker` | `Attacker.cc` | Roles that map to §7.1: `forger` (device impersonation with invented credentials), `replayer` (re-sends an overheard M2), `modifier` (alters an AES-GCM data packet after encryption), and `rogueGateway` (sends a forged M1 challenge). Ground-truth labels are used **only** for counting, never for decisions. |
 
 The suggested project layout is kept, with two deliberate deviations: statistics are
 collected where they are produced (gateway/devices/TA) and aggregated by
@@ -78,6 +78,7 @@ Device                     Gateway                      TA (off-radio)
   |--- REQ (request challenge, 32 B) --->|                |
   |<-- M1 {N_G, Q_G, SID, sigma_G} ------|                |
   |    verify sigma_G (device CPU)       |                |
+  |<-- forged M1 (rogue gateway) --------|  (invalid signature rejected)
   |--- M2 {credential|tag, N_D, Q_D, sigma_D} ----------->|  (full: TA cred
   |<-- M3 {SID, sigma_G2 [, cache tag]} -|   verify + device verify, ECDH,
   |<-- M4 AES-GCM confirmation ----------|   HKDF, AES-GCM; then data)
@@ -117,7 +118,8 @@ script inside the OMNeT++ MinGW/MSYS2 shell:
 .\run_all.ps1 demo     # opens Qtenv (needs a desktop session)
 ```
 
-`run_all.sh` targets are `build|demo|attacks|scale|rsa|slow|all`.
+`run_all.sh` targets are `build|demo|attacks|rogue|scale|rsa|slow|all`. Run
+`./run_all.sh rogue` to build and execute the isolated rogue-gateway test.
 Raw results land in `results/`; the analyser writes
 [`../results/simulation/summary.md`](../results/simulation/summary.md)
 and PNG charts next to it.
@@ -127,11 +129,18 @@ and PNG charts next to it.
 | Config | Question | Settings |
 |---|---|---|
 | `Demo` | GUI walkthrough | 8 devices, 1 attacker of each kind, 1 misbehaving device, short-lived credentials |
-| `Attacks` | Replay / modification / impersonation (+ insider tracing) | 20 devices, per-session pseudonyms, 3 repetitions, 60 s |
+| `Attacks` | Replay / modification / device impersonation (+ insider tracing) | 20 devices, per-session pseudonyms, 3 repetitions, 60 s |
+| `RogueGateway` | Gateway impersonation / mutual-authentication check | 1 device, 1 rogue gateway, 10 s; expect invalid M1 rejection and zero completed sessions |
 | `Scale` | Device count + credential caching (§9.6 Modes A/B) | 5/10/20/40/80 devices × `perSession`/`shortLived`, RSA-3072, 2 reps |
 | `CacheCompare` | Cache benefit isolated | 10/40 devices, short-lived reuse, cache on vs off |
 | `RsaCompare` | RSA-2048 vs RSA-3072 | 20 devices, both key sizes, 2 reps |
 | `SlowDevices` | What-if: constrained CPUs | `Scale` grid with device `cpuSlowdown = 30` (assumption) |
+
+The gateway also checks that every DATA packet's session ID matches the
+currently active session for its originating device. A packet from an
+older session is counted as `badSession` and is rejected before AES-GCM
+processing. The device records `rogueGatewayRejects`; the rogue-gateway
+attacker records `rogueGatewayChallengesSent`.
 
 Metrics: authentication delay (`IoTDevice.authDelay`),
 communication overhead (packet byte lengths from §9; the analyser
@@ -149,6 +158,10 @@ utilisation and queueing delay (`procDelay`, `queueLength`).
   simulation structure does not change. Implementing the *real*
   protocol in the modules (as CL-CPPA does with its library) is the
   step after that.
+- Cryptographic operations remain modelled outcomes, not real signature
+  verification or encryption. The rogue-gateway scenario validates the
+  state-machine response to an invalid signature flag; it does not execute
+  RSA-PSS verification.
 - No MAC contention/collisions and no IP/MAC identifiers: the
   network-level unlinkability limits of §7.7 are therefore *not*
   modelled (pseudonym/tag linkability at the application layer is).

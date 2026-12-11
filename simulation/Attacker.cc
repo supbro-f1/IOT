@@ -8,6 +8,8 @@
 //                challenge is already consumed, so: replay.
 //   modifier   - alters an overheard AES-GCM data packet after encryption.
 //                The gateway's AES-GCM tag check must reject it: badTag.
+//   rogueGateway - answers a device REQ with a forged M1 challenge; the
+//                  device must reject it because the gateway signature is invalid.
 // Deliberately NOT copied: sybil (VANET/epoch-specific; the IoT model has
 // no per-epoch pseudonym cap) and the "misbehaving vehicle" role, which
 // is an insider device here and lives in IoTDevice instead.
@@ -44,6 +46,7 @@ class Attacker : public cSimpleModule, public RadioNode {
   std::deque<AuthPkt*> captured_;
   cMessage* attackTimer_ = nullptr;
   long forged_ = 0, replayed_ = 0, tampered_ = 0;
+  long rogueGatewayChallengesSent_ = 0;
   long forgedCounter_ = 0;
 
   void scheduleNext(simtime_t delay) {
@@ -103,7 +106,22 @@ void Attacker::handleMessage(cMessage* msg) {
   }
 
   auto* pkt = check_and_cast<AuthPkt*>(msg);
-  if (role_ == "forger" && pkt->kind == MK_M1) {
+  if (role_ == "rogueGateway" && pkt->kind == MK_REQ) {
+    auto* fake = new AuthPkt("M1-rogue-gateway");
+    fake->kind = MK_M1;
+    fake->destModule = pkt->originModule;
+    fake->originModule = getId();
+    fake->sessionId = -1000000 - forgedCounter_++;
+    fake->nonceGw = intrand(1000000000);
+    fake->sigValid = false;
+    fake->truth = T_ROGUE_GATEWAY;
+    fake->setByteLength(m1Bytes(rsaBits_));
+    ++rogueGatewayChallengesSent_;
+    captured_.push_back(fake);
+    // Respond before the legitimate gateway finishes its modelled RSA
+    // signing operation, so this scenario reliably exercises rejection.
+    scheduleNext(uniform(0.0001, 0.0005));
+  } else if (role_ == "forger" && pkt->kind == MK_M1) {
     // Impersonate the challenged device with invented credentials.
     auto* fake = new AuthPkt("M2-forged");
     fake->kind = MK_M2;
@@ -147,4 +165,5 @@ void Attacker::finish() {
   recordScalar("forgedSent", forged_);
   recordScalar("replayedSent", replayed_);
   recordScalar("tamperedSent", tampered_);
+  recordScalar("rogueGatewayChallengesSent", rogueGatewayChallengesSent_);
 }

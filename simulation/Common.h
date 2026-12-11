@@ -45,11 +45,12 @@ enum Truth {
   T_MODIFIED,    // overheard data altered after AES-GCM encryption (modifier)
   T_MISBEHAVING, // validly protected but implausible sensor data (insider)
   T_REVOKED,     // attempt by a device whose pseudonym was revoked
+  T_ROGUE_GATEWAY, // fake M1 challenge signed by an attacker
   T_COUNT
 };
 
 inline const char* truthName(int t) {
-  static const char* n[] = {"honest", "forged", "replayed", "modified", "misbehaving", "revoked"};
+  static const char* n[] = {"honest", "forged", "replayed", "modified", "misbehaving", "revoked", "rogueGateway"};
   return t >= 0 && t < T_COUNT ? n[t] : "?";
 }
 
@@ -63,12 +64,13 @@ enum Result {
   R_UNKNOWN_SESSION, // no pending challenge for this SID
   R_BAD_TAG,         // AES-GCM tag invalid (modified ciphertext)
   R_NO_SESSION,      // data received without an established session
+  R_BAD_SESSION,     // data packet belongs to a different/old session
   R_COUNT
 };
 
 inline const char* resultName(int r) {
   static const char* n[] = {"ok", "badCredential", "badSignature", "replay",
-                            "revoked", "expired", "unknownSession", "badTag", "noSession"};
+                            "revoked", "expired", "unknownSession", "badTag", "noSession", "badSession"};
   return r >= 0 && r < R_COUNT ? n[r] : "?";
 }
 

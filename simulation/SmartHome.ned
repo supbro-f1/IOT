@@ -74,7 +74,7 @@ simple IoTDevice
 simple Attacker
 {
     parameters:
-        string role = default("forger");             // forger | replayer | modifier
+        string role = default("forger");             // forger | replayer | modifier | rogueGateway
         int rsaKeyBits = default(3072);
         double replayDelayMin @unit(s) = default(0.5s);
         double replayDelayMax @unit(s) = default(2s);
@@ -92,6 +92,7 @@ network SmartHome
         int numForgers = default(0);
         int numReplayers = default(0);
         int numModifiers = default(0);
+        int numRogueGateways = default(0);
         int numMisbehaving = default(0);
         double displayScale = default(30);           // pixels per metre
         @display("bgb=700,550");
@@ -104,4 +105,5 @@ network SmartHome
         forger[numForgers]: Attacker { role = "forger"; }
         replayer[numReplayers]: Attacker { role = "replayer"; }
         modifier[numModifiers]: Attacker { role = "modifier"; }
+        rogueGateway[numRogueGateways]: Attacker { role = "rogueGateway"; }
 }

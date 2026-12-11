@@ -87,6 +87,7 @@ class IoTDevice : public cSimpleModule, public RadioNode {
   cMessage *dataTimer_ = nullptr, *sessionEndTimer_ = nullptr, *cpuDone_ = nullptr;
 
   long authAttempts_ = 0, sessionsCompleted_ = 0, timeouts_ = 0, verifyFailures_ = 0;
+  long rogueGatewayRejects_ = 0;
   long dataSent_ = 0, bytesSent_ = 0;
   long credentialsObtained_ = 0, credentialReuses_ = 0, cachedPresentations_ = 0;
   long maxUsesPerCredential_ = 0;
@@ -319,6 +320,7 @@ void IoTDevice::finishService(Job* job) {
     case JOB_VERIFY_M1: {
       if (!pkt->sigValid) {
         ++verifyFailures_;
+        if (pkt->truth == T_ROGUE_GATEWAY) ++rogueGatewayRejects_;
         delete pkt;
         abortSession("bad gateway signature in M1", uniform(0.5, 2.0));
         return;
@@ -407,6 +409,7 @@ void IoTDevice::finish() {
   recordScalar("sessionsCompleted", sessionsCompleted_);
   recordScalar("authTimeouts", timeouts_);
   recordScalar("verifyFailures", verifyFailures_);
+  recordScalar("rogueGatewayRejects", rogueGatewayRejects_);
   recordScalar("dataSent", dataSent_);
   recordScalar("bytesSent", bytesSent_);
   recordScalar("credentialsObtained", credentialsObtained_);
