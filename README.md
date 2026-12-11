@@ -2,15 +2,15 @@
 
 This report is structured around your professor’s assignment: a real-world authentication scheme, all eight security and privacy requirements, informal security analysis, computational and communication cost calculations, and scientific references.  
 
-**Important design choice\:** This proposal uses one integrated *hybrid cryptographic system*—RSA, AES, SHA-256, and HMAC working together, with ECC as an optional key-agreement alternative. They are not separate projects: each algorithm has a defined role in the same authentication and secure-communication protocol.
+**Important design choice\:** This proposal uses one integrated *hybrid cryptographic system*—RSA-PSS signatures, ECDH (ECC) session-key agreement, AES-128-GCM and SHA-256/HKDF working together — HMAC-SHA-256 is used only inside HKDF, not as a separate per-packet MAC (§5.1). They are not separate projects: each algorithm has a defined role in the same authentication and secure-communication protocol.
 
-The proposed original contribution is a **pseudonym-rotating smart-home authentication design with gateway-side credential caching and authorized identity tracing**\. The design and cost figures below are a proposal to analyze and simulate, not claims that the system has already been implemented or formally proven secure.
+The proposed original contribution is a **pseudonym-rotating smart-home authentication design with gateway-side credential caching and authorized identity tracing**\. The design and cost figures below are a proposal to analyze and simulate, not a claim that the scheme is formally proven secure. Appendix A reports an OMNeT++ simulation of the modelled protocol (modelled CPU times, not real cryptographic code).
 
 ## Repository guide — implementation status
 
 > GitHub note (not part of the report): the OMNeT++ simulation described in Appendix A is implemented in `simulation/` (see `simulation/README.md` for build/run instructions) with generated tables and charts in `results/simulation/`. Sections 1–11 below follow the assignment's required report structure.
 
-## 1\. Introduction
+## 1\. Introduction and Application Scenario
 
 The Internet of Things (IoT) connects physical devices to networks so that they can exchange information and perform actions automatically. A smart home is an IoT environment containing devices such as smart cameras, door locks, lights, motion sensors, thermostats, and appliances.
 
@@ -51,6 +51,8 @@ The proposed system uses\:
 - A Trusted Authority to issue credentials and perform authorized identity tracing.
 
 Rather than using every cryptographic algorithm for the same purpose, each algorithm has a specific role in the protocol.
+
+Prior smart-home authentication research includes an ECC- and OT-based privacy-preserving scheme \[7\], mutual authentication and automated access control using a cumulative keyed-hash chain \[8\], and a secure remote anonymous user authentication scheme \[9\]. This proposal differs in making pseudonym rotation and gateway credential caching configurable (Mode A/Mode B, §9.6) and evaluating that privacy/performance trade-off explicitly (§§8–9, Appendix A), rather than fixing one mechanism and one credential lifetime.
 
 ## 3\. System Model and Participating Entities
 
@@ -123,7 +125,7 @@ The proposed scheme addresses the requirements specified in the course project a
 
 Message authentication ensures that a message comes from the expected communicating entity.
 
-The system uses RSA-PSS digital signatures. Each entity signs important authentication messages using its private key. The receiver verifies the signature using the sender’s public key.
+The system uses RSA-PSS digital signatures. Each entity signs important authentication messages using its private key. The receiver verifies the signature using the sender’s public key. Protected data messages are instead authenticated by the AES-GCM tag (§5.4).
 
 ### 4.2 Privacy Preservation
 
@@ -160,7 +162,7 @@ The device presents a temporary pseudonym instead of its permanent identity. The
 
 Unlinkability means that an unauthorized observer should not be able to determine whether two authentication sessions belong to the same device.
 
-The device receives a new pseudonym and a corresponding pseudonymous public-key credential for each authentication session.
+The device receives a new pseudonym and a corresponding pseudonymous public-key credential for each authentication session (Mode A, §9.6; in Mode B short-lived reuse, sessions under the same credential can be linked during its validity — the trade-off quantified in Appendix A).
 
 The device therefore avoids reusing a stable public identity in its authentication messages.
 
@@ -235,7 +237,7 @@ The device also generates an ECDH key pair when required for the session.
 
 **Step 3: Pseudonym generation**
 
-The Trusted Authority creates a temporary pseudonym\:
+The Trusted Authority creates a temporary pseudonym (a fresh, unpredictable 128-bit random value, §9 assumptions, stored with the identity mapping and never reused)\:
 
 \[
 P_D = Random()
@@ -267,6 +269,8 @@ The Trusted Authority stores the mapping between the pseudonym and the real devi
 
 A new pseudonym and corresponding credential are issued for each authentication session. The old credential is expired or marked as used according to the policy.
 
+Credentials for future sessions are issued in batches over the protected registration channel before use, so the TA is not contacted during authentication itself (§3.3, §8.3). In short-lived mode (Mode B, §9.6) one credential is instead reused for a bounded number of sessions within its expiry.
+
 This process allows the device to authenticate without transmitting its permanent identity.
 
 ### 5.3 Authentication Phase
@@ -285,7 +289,7 @@ M2: Device credential, ECDH key, nonce and signature
 
 **Smart Device (D)**
 
-M3: Gateway authentication and ECDH key
+M3: Gateway confirmation (signed)
 
 **Home Gateway (GW)**
 
@@ -353,13 +357,13 @@ M_2 =
 \{Cred_D,\sigma_{TA},N_D,Q_D,\sigma_D\}
 \]
 
-The gateway performs the following checks\:
+The gateway performs the following checks, ordered cheapest first so bogus, replayed or revoked attempts are rejected before any RSA verification\:
 
-1. Verify the Trusted Authority's credential signature.
-2. Check credential expiration and revocation status.
-3. Check that the pseudonym has not already been used in an accepted session.
-4. Verify the device's RSA-PSS signature.
-5. Confirm that the gateway nonce matches the nonce sent in Message 1.
+1. Confirm that the session identifier and gateway nonce correspond to a pending challenge from Message 1.
+2. Check credential expiration and revocation status (cache entries are evicted on revocation, §5.6).
+3. Check that the pseudonym has not already been used in an accepted session (single-use in Mode A).
+4. Retrieve the credential from the gateway cache by its tag, or verify the Trusted Authority's credential signature (full presentation).
+5. Verify the device's RSA-PSS signature.
 
 If all checks succeed, the gateway accepts the device's identity as a valid registered device.
 
@@ -409,7 +413,7 @@ The device verifies the gateway signature. It also confirms that the received se
 
 Both parties now possess the same session key \(K_S\)\.
 
-The gateway or device sends a confirmation protected with AES-GCM.
+The gateway sends a confirmation protected with AES-GCM.
 
 For example\:
 
@@ -500,7 +504,7 @@ RSA-PSS is used for authentication because a valid signature demonstrates that t
 
 The main design uses separate RSA key pairs for the device, gateway, and Trusted Authority.
 
-**Key-size assumption\:** RSA-3072 is the recommended target in this proposal for approximately 128-bit classical security strength. RSA-2048 may be included as a lower-cost experimental comparison, but it provides approximately 112-bit strength according to NIST guidance. \[1\]\[2\] [nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-57pt1r4.pdf#page=71)[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf#page=67)[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf#page=10)
+**Key-size assumption\:** RSA-3072 is the recommended target in this proposal for approximately 128-bit classical security strength. RSA-2048 may be included as a lower-cost experimental comparison, but it provides approximately 112-bit strength according to NIST guidance. \[1\]\[2\]
 
 ### 6.2 ECDH
 
@@ -526,11 +530,11 @@ Z = d_DQ_G = d_GQ_D
 
 Both parties obtain the same shared secret without transmitting their private keys.
 
-The shared secret is passed through a key-derivation function to generate the AES session key.
+The shared secret is passed through a key-derivation function (HKDF-SHA-256 \[6\]) to generate the AES session key.
 
 ECDH is used because it provides a way to establish session keys without sending the session key directly over the network.
 
-The proposed implementation uses the NIST P-256 curve. \[2\]\[3\] [nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-57pt3r1.pdf#page=21)[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf#page=67)
+The proposed implementation uses the NIST P-256 curve. \[2\]\[3\]
 
 ### 6.3 AES-128-GCM
 
@@ -558,7 +562,7 @@ M = Dec(K,IV,C,T,AAD)
 
 If the authentication tag is invalid, decryption fails.
 
-AES-GCM is suitable for the secure communication phase because it combines encryption and authentication in one operation. \[4\] [learn.microsoft.com](https://learn.microsoft.com/en-us/security/engineering/Cryptographic-Recommendations)
+AES-GCM is suitable for the secure communication phase because it combines encryption and authentication in one operation. \[4\]
 
 ### 6.4 SHA-256
 
@@ -598,7 +602,7 @@ The gateway decrypts it using its private key.
 
 This is an alternative to ECDH, not an additional required operation in the main protocol. RSA-based key transport does not provide the same forward-secrecy property as ephemeral ECDH.
 
-RSA-PSS and RSA-OAEP have distinct purposes: RSA-PSS is used for signatures, while RSA-OAEP is used for encryption/key transport. \[5\] [nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf#page=10)[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf#page=27)
+RSA-PSS and RSA-OAEP have distinct purposes: RSA-PSS is used for signatures, while RSA-OAEP is used for encryption/key transport. \[5\]
 
 ---
 
@@ -700,7 +704,7 @@ This supports non-repudiation when the signing key is securely controlled and th
 
 AES-GCM and HMAC alone do not provide non-repudiation because the communicating parties share the same secret key.
 
-However, a signature alone does not establish legal non-repudiation automatically. Secure key storage, reliable credential issuance, audit logs, and protection against key compromise are also required. \[6\] [w3.org](https://www.w3.org/TR/security-guidelines-cryptography/)[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf#page=10)
+However, a signature alone does not establish legal non-repudiation automatically. Secure key storage, reliable credential issuance, audit logs, and protection against key compromise are also required. \[1\]
 
 ### 7.9 Remaining Limitations
 
@@ -733,7 +737,7 @@ The values below are operation counts, not measured execution times. Actual exec
 | Generate ECDH ephemeral key pair | 1 |
 | Calculate ECDH shared secret | 1 |
 | Derive session key using HKDF-SHA-256 | 1 |
-| AES-GCM encryption | 1 |
+| AES-GCM decryption | 1 |
 
 **Home gateway**
 
@@ -745,7 +749,7 @@ The values below are operation counts, not measured execution times. Actual exec
 | Generate ECDH ephemeral key pair | 1 |
 | Calculate ECDH shared secret | 1 |
 | Derive session key using HKDF-SHA-256 | 1 |
-| AES-GCM decryption | 1 |
+| AES-GCM encryption | 1 |
 
 **Trusted Authority**
 
@@ -757,11 +761,11 @@ During registration and credential renewal\:
 | Generate RSA-PSS credential signature | 1 |
 | Store pseudonym-to-identity mapping | 1 database operation |
 
-The Trusted Authority is not contacted during every normal authentication session.
+The Trusted Authority is not contacted during every normal authentication session (credentials are pre-issued in batches before use, §5.2).
 
 ### 8.2 Total Computational Cost
 
-For one authentication session, excluding initial registration\:
+For one authentication session, excluding initial registration (one-time RSA key generation and credential signing of §5.2; per-session ECDH ephemeral key generation is counted below)\:
 
 | Cryptographic operation | Total |
 |--------|--------|
@@ -797,6 +801,8 @@ The baseline per-session count is therefore\:
 - 2 key derivations.
 - 1 AES-GCM encryption.
 - 1 AES-GCM decryption.
+
+The AES counts above are for the authentication session itself (gateway encrypts M4, device decrypts it). Each subsequent protected data message (§5.4) adds one AES-GCM encryption by the sender and one decryption by the receiver, and is not counted in this per-session baseline.
 
 **Hash and MAC counts (for completeness, cf. assignment §5.1)\:** SHA-256 message hashing is included in the signature counts above (one hash of the signed message by the signer and one by the verifier for each of M1, M2 and M3: 6 message-hash evaluations per session), plus the HMAC-SHA-256 rounds internal to the 2 HKDF key derivations. Separate per-packet MAC computations\: **0** — the AES-GCM authentication tag fulfils the MAC role for protected data (§6.3), and adding HMAC to the same packets would duplicate it (§5.1).
 
@@ -961,7 +967,7 @@ This comparison is part of the proposed contribution: evaluating the trade-off b
 
 ---
 
-## 10\. Conclusion and Future Improvements
+## 10\. Conclusion and Potential Future Improvements
 
 This project proposed a hybrid cryptographic authentication system for smart-home IoT networks.
 
@@ -986,43 +992,27 @@ Future improvements may include\:
 
 ---
 
-## 11\. References
+## 11\. References to Relevant Scientific Publications
 
 The following references provide standards and related research for the proposed design. The standards support the cryptographic mechanisms, while the research papers provide context for privacy-preserving smart-home authentication.
 
-1\. **National Institute of Standards and Technology (NIST).** \(2023). *Digital Signature Standard (DSS).* FIPS PUB 186-5.
-[https\://doi.org/10.6028/NIST.FIPS.186-5](https://doi.org/10.6028/NIST.FIPS.186-5) [nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf#page=10)[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf#page=27)
+1. **National Institute of Standards and Technology (NIST).** (2023). *Digital Signature Standard (DSS).* FIPS PUB 186-5. https://doi.org/10.6028/NIST.FIPS.186-5
 
+2. **National Institute of Standards and Technology (NIST).** (2020). *Recommendation for Key Management: Part 1 – General.* SP 800-57 Part 1 Revision 5. https://doi.org/10.6028/NIST.SP.800-57pt1r5
 
-2\. **National Institute of Standards and Technology (NIST).** \(2020). *Recommendation for Key Management: Part 1 – General.* SP 800-57 Part 1 Revision 5.
-[https\://doi.org/10.6028/NIST.SP.800-57pt1r5](https://doi.org/10.6028/NIST.SP.800-57pt1r5) [nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-57pt1r4.pdf#page=71)[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf#page=67)
+3. **National Institute of Standards and Technology (NIST).** (2019). *Recommendation for Pair-Wise Key-Establishment Schemes Using Discrete Logarithm Cryptography.* SP 800-56A Revision 3. https://doi.org/10.6028/NIST.SP.800-56Ar3
 
+4. **Dworkin, M.** (2007). *Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC.* NIST SP 800-38D. https://doi.org/10.6028/NIST.SP.800-38D
 
-3\. **National Institute of Standards and Technology (NIST).** \(2019). *Recommendation for Pair-Wise Key-Establishment Schemes Using Discrete Logarithm Cryptography.* SP 800-56A Revision 3.
-[https\://doi.org/10.6028/NIST.SP.800-56Ar3](https://doi.org/10.6028/NIST.SP.800-56Ar3)
+5. **Moriarty, K., Kaliski, B., Jonsson, J., & Rusch, A.** (2016). *PKCS #1: RSA Cryptography Specifications Version 2.2.* RFC 8017. Internet Engineering Task Force. https://www.rfc-editor.org/rfc/rfc8017
 
-4\. **Dworkin, M.** \(2007). *Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC.* NIST SP 800-38D.
-[https\://doi.org/10.6028/NIST.SP.800-38D](https://doi.org/10.6028/NIST.SP.800-38D) [csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/38/d/final)[nist.gov](https://www.nist.gov/publications/recommendation-block-cipher-modes-operation-galoiscounter-mode-gcm-and-gmac?pub_id=51288)
+6. **Krawczyk, H., & Eronen, P.** (2010). *HMAC-based Extract-and-Expand Key Derivation Function (HKDF).* RFC 5869. Internet Engineering Task Force. https://www.rfc-editor.org/rfc/rfc5869
 
+7. **Feng, M., Liu, X., & Fu, P.** (2026). *An ECC- and OT-based privacy-preserving authentication scheme for smart home systems.* Journal of King Saud University – Computer and Information Sciences, 38(7). https://doi.org/10.1007/s44443-026-01142-2
 
-5\. **Moriarty, K., Kaliski, B., Jonsson, J., &amp; Rusch, A.** \(2016). *PKCS \#1: RSA Cryptography Specifications Version 2.2.* RFC 8017. Internet Engineering Task Force.
-[https\://www\.rfc-editor.org/rfc/rfc8017](https://www.rfc-editor.org/rfc/rfc8017)
+8. **Alshahrani, M., & Traore, I.** (2019). *Secure mutual authentication and automated access control for IoT smart home using cumulative Keyed-hash chain.* Journal of Information Security and Applications, 45, 156–175. https://doi.org/10.1016/j.jisa.2019.02.003
 
-6\. **Krawczyk, H., &amp; Eronen, P.** \(2010). *HMAC-based Extract-and-Expand Key Derivation Function (HKDF).* RFC 5869. Internet Engineering Task Force.
-[https\://www\.rfc-editor.org/rfc/rfc5869](https://www.rfc-editor.org/rfc/rfc5869) [rfc-editor.org](https://www.rfc-editor.org/info/rfc5869/)[datatracker.ietf.org](https://datatracker.ietf.org/doc/rfc5869/)
-
-
-7\. **Feng, M., Liu, X., &amp; Fu, P.** \(2026). *An ECC- and OT-based privacy-preserving authentication scheme for smart home systems.* Journal of King Saud University – Computer and Information Sciences, 38, 693.
-[https\://doi.org/10.1007/s44443-026-01142-2](https://doi.org/10.1007/s44443-026-01142-2) [link.springer.com](https://link.springer.com/article/10.1007/s44443-026-01142-2)
-
-
-8\. **Secure mutual authentication and automated access control for IoT smart home using cumulative Keyed-hash chain.** \(2019). *Journal of Information Security and Applications.*
-[https\://www\.sciencedirect.com/science/article/pii/S2214212618306987](https://www.sciencedirect.com/science/article/pii/S2214212618306987) [sciencedirect.com](https://www.sciencedirect.com/science/article/pii/S2214212618306987)
-
-
-9\. **Secure remote anonymous user authentication scheme for smart home environment.** \(2020). *Internet of Things, 9*, 100158.
-[https\://doi.org/10.1016/j.iot.2020.100158](https://doi.org/10.1016/j.iot.2020.100158) [sciencedirect.com](https://www.sciencedirect.com/science/article/pii/S2542660520300019)
-
+9. **Fakroon, M., Alshahrani, M., Gebali, F., & Traore, I.** (2020). *Secure remote anonymous user authentication scheme for smart home environment.* Internet of Things, 9, 100158. https://doi.org/10.1016/j.iot.2020.100158
 
 ---
 
