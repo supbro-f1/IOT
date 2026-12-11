@@ -3,7 +3,7 @@
 # Tested with OMNeT++ 6.5.0 installed at C:\omnetpp-6.5.0;
 # edit $OmnetRoot below if your install lives elsewhere.
 #
-# Usage:  .\run_all.ps1 [build|demo|attacks|scale|rsa|slow|all]
+# Usage:  .\run_all.ps1 [build|demo|attacks|rogue|dos|scale|rsa|slow|all]
 param(
     [string]$Action = "all",
     [string]$OmnetRoot = "C:\omnetpp-6.5.0"
