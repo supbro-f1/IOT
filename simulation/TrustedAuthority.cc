@@ -33,7 +33,7 @@ TrustedAuthority::Credential TrustedAuthority::issue(int moduleId) {
     EV_INFO << "TA: credential refused, device " << c.realId << " is revoked\n";
     return c;
   }
-  c.pseudonym = nextPseudonym_++;
+  c.pseudonym = random128Hex(this);
   c.serial = nextSerial_++;
   c.expiry = simTime() + validity_;
   c.ok = true;
@@ -43,7 +43,7 @@ TrustedAuthority::Credential TrustedAuthority::issue(int moduleId) {
   return c;
 }
 
-void TrustedAuthority::reportMisbehaviour(long pseudonym, int reporterId) {
+void TrustedAuthority::reportMisbehaviour(const std::string& pseudonym, int reporterId) {
   Enter_Method("reportMisbehaviour");
   if (!reportedPseudonyms_.insert(pseudonym).second) return;  // duplicate
   EV_INFO << "TA: misbehaviour report for pseudonym " << pseudonym
@@ -52,7 +52,7 @@ void TrustedAuthority::reportMisbehaviour(long pseudonym, int reporterId) {
   if (!traceTimer_->isScheduled()) scheduleAt(simTime() + traceDelay_, traceTimer_);
 }
 
-int TrustedAuthority::ownerOf(long pseudonym) const {
+int TrustedAuthority::ownerOf(const std::string& pseudonym) const {
   auto it = byPseudonym_.find(pseudonym);
   return it == byPseudonym_.end() ? -1 : it->second.moduleId;
 }
@@ -67,7 +67,7 @@ void TrustedAuthority::doTraceAndRevoke() {
   // revoke that device, and send every pseudonym it was ever issued to the
   // gateway over the wired backhaul. The gateway checks its revocation
   // list before any expensive verification (cheap-first ordering).
-  std::vector<long> newlyRevoked;
+  std::vector<std::string> newlyRevoked;
   for (auto& [pseudonym, reportedAt] : pendingReports_) {
     auto it = byPseudonym_.find(pseudonym);
     if (it == byPseudonym_.end()) continue;
@@ -79,7 +79,7 @@ void TrustedAuthority::doTraceAndRevoke() {
     EV_INFO << "TA: traced pseudonym " << pseudonym << " -> " << realId << ", revoking\n";
     if (revokedRealIds_.insert(realId).second) {
       ++revocations_;
-      for (long p : pseudonymsByRealId_[realId]) newlyRevoked.push_back(p);
+      for (const std::string& p : pseudonymsByRealId_[realId]) newlyRevoked.push_back(p);
     }
     emit(reportToRevokeSignal_, simTime() - reportedAt);
   }
@@ -87,7 +87,7 @@ void TrustedAuthority::doTraceAndRevoke() {
   if (newlyRevoked.empty() || !gateway_) return;
   auto* pkt = new RevocationPkt("revocation");
   pkt->pseudonyms = newlyRevoked;
-  pkt->setByteLength(32 + 8 * (long)newlyRevoked.size());
+  pkt->setByteLength(32 + 16 * (long)newlyRevoked.size());
   sendDirect(pkt, backhaulDelay_, SIMTIME_ZERO, gateway_, "backhaulIn");
 }
 
