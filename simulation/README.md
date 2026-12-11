@@ -28,7 +28,7 @@ caching, TA tracing and revocation.
 | `TrustedAuthority` | `TrustedAuthority.h/.cc` | Registration, pseudonym-credential issuance (§5.2), protected pseudonym→identity mapping used only for tracing (§5.5), revocation (§5.6). Wired backhaul to the gateway; never on the radio, never contacted per session. |
 | `HomeGateway` | `HomeGateway.cc` | Gateway verifier (§§5.3, 8): single CPU queue for challenge signing / M2 verification / data decryption; **cheap checks first** (pending challenge, nonce, revocation list, expiry, used pseudonym, cache lookup) before any RSA verification; credential cache keyed by a 4-byte tag; re-broadcasts the revocation list; reports implausible data to the TA. Also acts as the *NetworkMonitor*: it records per-kind decisions (`rx:<kind>:<result>` scalars), cache hits/misses, queue length and CPU utilisation. |
 | `IoTDevice` | `IoTDevice.cc` | Constrained device (§5): full M1–M4 state machine on its own slowed CPU queue, session timeouts/retries, AES-GCM protected telemetry, and the two credential policies of §9.6 (`perSession` vs `shortLived`). One device may take the `misbehaving` insider role. |
-| `Attacker` | `Attacker.cc` | Roles that map to §7.1: `forger` (device impersonation with invented credentials), `replayer` (re-sends an overheard M2), `modifier` (alters an AES-GCM data packet after encryption), and `rogueGateway` (sends a forged M1 challenge). Ground-truth labels are used **only** for counting, never for decisions. |
+| `Attacker` | `Attacker.cc` | Roles: `forger`, `replayer`, `modifier`, `rogueGateway`, and `flooder` (1 kHz unauthenticated REQ flood). Ground-truth labels are used **only** for counting, never for decisions. |
 
 The suggested project layout is kept, with two deliberate deviations: statistics are
 collected where they are produced (gateway/devices/TA) and aggregated by
@@ -55,15 +55,7 @@ IoT attacker model of §7.1 has no per-epoch pseudonym cap).
 
 Two improvements came out of the adaptation:
 
-1. **Cached mode needs a tag.** README §9.6 drops the whole
-   808-byte credential + TA signature for a 1390-byte session — but then
-   the gateway cannot look the credential up. The simulation instead
-   sends a **4-byte cache tag** in place of credential+signature
-   (RSA-3072 M2: 469 B instead of 1273 B full, or 465 B as implied by
-   §9.6), issued by the gateway in M3 after a full presentation. This
-   keeps the §9.6 saving (804 B on M2) without the lookup problem, at
-   the cost of sessions under one short-lived credential being linkable
-   by the tag — exactly the §9.6 trade-off, now measurable.
+1. **Cached mode needs a tag.** A **4-byte cache tag** replaces the 808-byte credential + TA signature after a full presentation. With session-binding fields, RSA-3072 M2 is 1,305 B in full mode and 501 B in cached mode. The tag is issued in M3 and lets the gateway retrieve the validated credential. It saves 804 B on M2, at the cost of linkability while the short-lived credential is reused.
 2. **Cheap-first verification order.** §5.3 lists TA-credential
    verification first; the gateway here checks pending challenge, nonce,
    revocation, expiry, used-pseudonym and cache *before* any RSA
@@ -79,10 +71,12 @@ Device                     Gateway                      TA (off-radio)
   |<-- M1 {N_G, Q_G, SID, sigma_G} ------|                |
   |    verify sigma_G (device CPU)       |                |
   |<-- forged M1 (rogue gateway) --------|  (invalid signature rejected)
-  |--- M2 {credential|tag, N_D, Q_D, sigma_D} ----------->|  (full: TA cred
-  |<-- M3 {SID, sigma_G2 [, cache tag]} -|   verify + device verify, ECDH,
-  |<-- M4 AES-GCM confirmation ----------|   HKDF, AES-GCM; then data)
-  |--- DATA (AES-GCM telemetry, periodic) ->|            |
+  |--- M2 {Cred/tag, N_G, SID, N_D, Q_D, sigma_D} ------->|
+  |    signature binds both nonces, Q_G, Q_D and SID       |
+  |<-- M3 {SID, TH, sigma_G2 [, cache tag]}-|              |
+  |<-- M4 {SID, TH, ciphertext, IV, GCM tag}|              |
+  |    SID + TH are authenticated as AES-GCM AAD            |
+  |--- DATA {SID, TH, ciphertext, IV, tag} ->|            |
   |                                        |--- report implausible data --->|
   |                                        |<-- trace pseudonym, revoke ---|
   |<-- REVLIST (revoked pseudonyms) ------|   (gateway re-broadcasts)
@@ -119,7 +113,8 @@ script inside the OMNeT++ MinGW/MSYS2 shell:
 ```
 
 `run_all.sh` targets are `build|demo|attacks|rogue|scale|rsa|slow|all`. Run
-`./run_all.sh rogue` to build and execute the isolated rogue-gateway test.
+`./run_all.sh rogue` to build and execute the isolated rogue-gateway test. The
+`DoS` config is available in the OMNeT++ IDE configuration selector.
 Raw results land in `results/`; the analyser writes
 [`../results/simulation/summary.md`](../results/simulation/summary.md)
 and PNG charts next to it.
@@ -131,15 +126,13 @@ and PNG charts next to it.
 | `Demo` | GUI walkthrough | 8 devices, 1 attacker of each kind, 1 misbehaving device, short-lived credentials |
 | `Attacks` | Replay / modification / device impersonation (+ insider tracing) | 20 devices, per-session pseudonyms, 3 repetitions, 60 s |
 | `RogueGateway` | Gateway impersonation / mutual-authentication check | 1 device, 1 rogue gateway, 10 s; expect invalid M1 rejection and zero completed sessions |
+| `DoS` | Unauthenticated challenge-request flood | 1 flooder sends at 1 kHz; gateway throttles each source to one challenge per 100 ms and records `rateLimitedRequests` |
 | `Scale` | Device count + credential caching (§9.6 Modes A/B) | 5/10/20/40/80 devices × `perSession`/`shortLived`, RSA-3072, 2 reps |
 | `CacheCompare` | Cache benefit isolated | 10/40 devices, short-lived reuse, cache on vs off |
 | `RsaCompare` | RSA-2048 vs RSA-3072 | 20 devices, both key sizes, 2 reps |
 | `SlowDevices` | What-if: constrained CPUs | `Scale` grid with device `cpuSlowdown = 30` (assumption) |
 
-The gateway also checks that every DATA packet's session ID matches the
-currently active session for its originating device. A packet from an
-older session is counted as `badSession` and is rejected before AES-GCM
-processing. The device records `rogueGatewayRejects`; the rogue-gateway
+The gateway checks that every DATA packet's SID and transcript binding match the active session, and that SID/transcript are covered by the AES-GCM AAD. A packet from an older or different session is counted as `badSession` and rejected. Revocation processing removes matching active sessions as well as cached credentials. The device records `rogueGatewayRejects`; the rogue-gateway
 attacker records `rogueGatewayChallengesSent`.
 
 Metrics: authentication delay (`IoTDevice.authDelay`),
@@ -170,3 +163,12 @@ utilisation and queueing delay (`procDelay`, `queueLength`).
 - Revocation propagation has a trace delay (default 1 s) plus the
   gateway list; a revoked device keeps trying and is rejected cheaply —
   see `rx:revoked:*` and `credentialsRefusedRevoked` in the results.
+
+### Protocol-hardening revision notes
+
+- M2 now carries N_G and SID in addition to N_D, Q_D, the credential reference and device signature. Its signature is defined over a canonical transcript containing both nonces, both ephemeral ECDH public keys, the credential reference and SID.
+- M3 carries the SHA-256 transcript digest (TH), and its signature binds TH to the SID. M4 and DATA carry SID + TH as AES-GCM AAD context; mismatched session context is rejected.
+- Wire-size helpers in `Common.h` now calculate RSA-3072 full M2 = 1,305 B, cached M2 = 501 B, M3 = 432 B (436 B with cache tag), and M4 = 92 B. A full Mode-A exchange is 2,310 B; a later cached exchange is 1,510 B. These are application-layer estimates and exclude the initial REQ and lower-layer headers.
+- The simulation uses a deterministic transcript token and boolean verification outcomes for state-machine testing only. A production implementation must use canonical encoding, SHA-256, real RSA-PSS, ECDH, HKDF and AES-GCM.
+- The existing `results/simulation/` charts and summary were generated before this protocol-hardening revision. Re-run all experiments before citing numeric results for the updated code.
+- The DoS experiment models per-source REQ throttling; it does not model RF jamming, distributed source spoofing, or full network-stack queue exhaustion. Rate limiting is a mitigation, not a proof of availability.
