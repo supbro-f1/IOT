@@ -74,6 +74,7 @@ class IoTDevice : public cSimpleModule, public RadioNode {
   std::string pseudonym_;
   std::string gatewayEphemeralKey_;
   std::string transcriptBinding_;
+  long nextDataSequence_ = 1;
   long serial_ = 0;
   long cacheTag_ = 0;
   simtime_t credExpiry_ = SIMTIME_ZERO;
@@ -231,7 +232,7 @@ simtime_t IoTDevice::serviceTime(Job* job) {
     case JOB_VERIFY_M3: return us(rsaVerifyUs(rsaBits_));
     case JOB_SIGN_M2: return us(rsaSignUs(rsaBits_) + 2 * ecdhUs() + hkdfUs());
     case JOB_DECRYPT_M4:
-    case JOB_ENCRYPT_DATA: return us(aesUs());
+    case JOB_ENCRYPT_DATA: return us(rsaSignUs(rsaBits_) + aesUs());
   }
   return us(cheapUs());
 }
@@ -270,8 +271,10 @@ void IoTDevice::handleMessage(cMessage* msg) {
     pkt->destModule = gatewayId_;
     pkt->originModule = getId();
     pkt->sessionId = sessionId_;
+    pkt->sequenceNumber = nextDataSequence_++;
     pkt->transcriptBinding = transcriptBinding_;
     pkt->aadBound = true;
+    pkt->sigValid = true; // modelled RSA-PSS signature over SID, TH, sequence and protected record
     pkt->tagValid = true;
     pkt->tagValue = (int)intrand(normalReadingMax_ + 1);
     if (role_ == "misbehaving" && !misbehaved_ && simTime() >= misbehaveAt_) {
@@ -281,7 +284,7 @@ void IoTDevice::handleMessage(cMessage* msg) {
       misbehaved_ = true;
       EV_INFO << realId_ << ": sending implausible sensor reading\n";
     }
-    pkt->setByteLength(payloadBytes_ + 16 + 32 + 12 + 16);
+    pkt->setByteLength(dataBytes(rsaBits_, payloadBytes_));
     enqueue(JOB_ENCRYPT_DATA, pkt);
     scheduleAt(simTime() + telemetryInterval_ * uniform(0.9, 1.1), dataTimer_);
     return;
