@@ -79,7 +79,9 @@ class HomeGateway : public cSimpleModule, public RadioNode {
   double slowdown_ = 1;
   bool cacheEnabled_ = true;
   std::string policy_ = "perSession";
-  simtime_t challengeLifetime_, revocationInterval_;
+  simtime_t challengeLifetime_, revocationInterval_, challengeMinInterval_;
+  std::map<int, simtime_t> lastChallengeAt_;
+  long rateLimitedRequests_ = 0;
   long plausibleMax_ = 100;
 
   std::deque<Job*> queue_;
@@ -124,6 +126,7 @@ void HomeGateway::initialize(int stage) {
     policy_ = par("credentialPolicy").stdstringValue();
     challengeLifetime_ = par("challengeLifetime");
     revocationInterval_ = par("revocationInterval");
+    challengeMinInterval_ = par("challengeMinInterval");
     plausibleMax_ = (long)par("plausibleMax").doubleValue();
     procDelaySignal_ = registerSignal("procDelay");
     queueSignal_ = registerSignal("queueLength");
@@ -168,7 +171,18 @@ void HomeGateway::handleMessage(cMessage* msg) {
   auto* pkt = check_and_cast<AuthPkt*>(msg);
   if (pkt->destModule != -1 && pkt->destModule != getId()) { delete pkt; return; }
   switch (pkt->kind) {
-    case MK_REQ: enqueue(JOB_CHALLENGE, pkt); break;
+    case MK_REQ: {
+      auto it = lastChallengeAt_.find(pkt->originModule);
+      if (it != lastChallengeAt_.end() &&
+          simTime() - it->second < challengeMinInterval_) {
+        ++rateLimitedRequests_;
+        delete pkt;
+        return;
+      }
+      lastChallengeAt_[pkt->originModule] = simTime();
+      enqueue(JOB_CHALLENGE, pkt);
+      break;
+    }
     case MK_M2: enqueue(JOB_AUTH, pkt); break;
     case MK_DATA: enqueue(JOB_DATA, pkt); break;
     default: delete pkt; break;
@@ -417,6 +431,7 @@ void HomeGateway::finish() {
   recordScalar("misbehaviourReports", misbehaviourReports_);
   recordScalar("revocationNotices", revocationNotices_);
   recordScalar("revocationBroadcasts", revocationBroadcasts_);
+  recordScalar("rateLimitedRequests", rateLimitedRequests_);
   double t = simTime().dbl();
   recordScalar("cpuUtilization", t > 0 ? busyTime_ / t : 0);
 }
