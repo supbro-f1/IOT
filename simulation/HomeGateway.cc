@@ -264,8 +264,11 @@ simtime_t HomeGateway::dataCostUs(AuthPkt* pkt) {
   auto us = [&](double v) { return SimTime(v * 1e-6 * slowdown_); };
   double t = cheapUs();
   auto it = active_.find(pkt->originModule);
-  if (it != active_.end() && it->second.sessionId == pkt->sessionId)
-    t += aesUs() + rsaVerifyUs(rsaBits_);
+  if (it != active_.end() && it->second.sessionId == pkt->sessionId &&
+      pkt->sequenceNumber > it->second.lastDataSequence) {
+    t += aesUs();
+    if (pkt->tagValid && pkt->aadBound) t += rsaVerifyUs(rsaBits_);
+  }
   return us(t);
 }
 
