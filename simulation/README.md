@@ -173,3 +173,5 @@ utilisation and queueing delay (`procDelay`, `queueLength`).
 - The simulation uses a deterministic transcript token and boolean verification outcomes for state-machine testing only. A production implementation must use canonical encoding, SHA-256, real RSA-PSS, ECDH, HKDF and AES-GCM.
 - The existing `results/simulation/` charts and summary were generated before this protocol-hardening revision. Re-run all experiments before citing numeric results for the updated code.
 - The DoS experiment models per-source REQ throttling; it does not model RF jamming, distributed source spoofing, or full network-stack queue exhaustion. Rate limiting is a mitigation, not a proof of availability.
+
+The `replayer` also resends captured DATA records. Their original sequence number and transcript binding are unchanged, so the gateway rejects them as `replay` after the original record has been accepted. Every modeled DATA record carries an RSA-PSS signature outcome as well as its AES-GCM tag; tampering invalidates the tag and signed-record verification.
