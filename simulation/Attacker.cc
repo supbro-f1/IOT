@@ -167,6 +167,7 @@ void Attacker::handleMessage(cMessage* msg) {
     auto* copy = pkt->dup();
     copy->truth = T_MODIFIED;
     copy->tagValid = false;    // ciphertext altered after AES-GCM encryption
+    copy->sigValid = false;    // signed-record verification would also fail
     copy->tagValue += 1;       // e.g. a changed sensor/command value
     ++tampered_;
     captured_.push_back(copy);
