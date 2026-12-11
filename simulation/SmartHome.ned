@@ -36,6 +36,7 @@ simple HomeGateway
         bool enableCredentialCache = default(true);
         string credentialPolicy = default("perSession");  // perSession | shortLived
         double challengeLifetime @unit(s) = default(2s);
+        double challengeMinInterval @unit(s) = default(100ms); // per-source REQ throttle
         double revocationInterval @unit(s) = default(5s);
         double plausibleMax = default(100);          // sensor reading range check
         @signal[procDelay](type=simtime_t);
@@ -74,7 +75,7 @@ simple IoTDevice
 simple Attacker
 {
     parameters:
-        string role = default("forger");             // forger | replayer | modifier | rogueGateway
+        string role = default("forger");             // forger | replayer | modifier | rogueGateway | flooder
         int rsaKeyBits = default(3072);
         double replayDelayMin @unit(s) = default(0.5s);
         double replayDelayMax @unit(s) = default(2s);
@@ -93,6 +94,7 @@ network SmartHome
         int numReplayers = default(0);
         int numModifiers = default(0);
         int numRogueGateways = default(0);
+        int numFlooders = default(0);
         int numMisbehaving = default(0);
         double displayScale = default(30);           // pixels per metre
         @display("bgb=700,550");
@@ -106,4 +108,5 @@ network SmartHome
         replayer[numReplayers]: Attacker { role = "replayer"; }
         modifier[numModifiers]: Attacker { role = "modifier"; }
         rogueGateway[numRogueGateways]: Attacker { role = "rogueGateway"; }
+        flooder[numFlooders]: Attacker { role = "flooder"; }
 }
