@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and run the Smart Home IoT simulation scenarios.
 #
-# Usage:  OMNETPP_ROOT=~/tools/omnetpp-6.5.0 ./run_all.sh [build|attacks|rogue|scale|rsa|all|demo]
+# Usage:  OMNETPP_ROOT=~/tools/omnetpp-6.5.0 ./run_all.sh [build|attacks|rogue|dos|scale|rsa|all|demo]
 #   demo     opens the graphical simulator (Qtenv) on the Demo scenario
 # On Windows, use run_all.ps1 instead (OMNeT++ MinGW shell).
 #
@@ -29,16 +29,17 @@ case "${1:-all}" in
   demo) build; ./iot_sim -u Qtenv -c Demo omnetpp.ini ;;
   attacks) build; run_config Attacks ;;
   rogue) build; run_config RogueGateway ;;
+  dos) build; run_config DoS ;;
   scale) build; run_config Scale; run_config CacheCompare ;;
   rsa) build; run_config RsaCompare ;;
   slow) build; run_config SlowDevices ;;
   all)
     build
     rm -f results/*.sca results/*.vec results/*.vci
-    for c in Attacks Scale CacheCompare RsaCompare; do echo "running $c"; run_config "$c"; done
+    for c in Attacks Scale CacheCompare RsaCompare RogueGateway DoS; do echo "running $c"; run_config "$c"; done
     py=${PYTHON:-python3}
     [ -x "$OMNETPP_ROOT/.venv/bin/python" ] && py=${PYTHON:-$OMNETPP_ROOT/.venv/bin/python}
     "$py" analyze_sim.py results ../results/simulation
     ;;
-  *) echo "usage: $0 [build|attacks|scale|rsa|slow|all|demo]" >&2; exit 2 ;;
+  *) echo "usage: $0 [build|attacks|rogue|dos|scale|rsa|slow|all|demo]" >&2; exit 2 ;;
 esac
