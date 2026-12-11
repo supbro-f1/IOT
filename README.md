@@ -993,13 +993,12 @@ The following references provide standards and related research for the proposed
 
 ## Appendix A\. OMNeT++ Simulation Results (Bonus Evaluation)
 
-An OMNeT++ 6 simulation of the protocol in §5 was implemented (code: simulation/; full tables and charts: results/simulation/summary.md). Its modules are IoTDevice, HomeGateway, TrustedAuthority, Attacker (forger, replayer and modifier roles) and a broadcast Medium. Experiments include Attacks, Scale, CacheCompare, RsaCompare, RogueGateway and the new DoS flood/rate-limit scenario. The pre-hardening results under results/simulation/ must be regenerated after these protocol and packet-size changes.
+An OMNeT++ 6 simulation of the protocol in §5 was implemented (code: simulation/; full tables and charts: results/simulation/summary.md). Its modules are IoTDevice, HomeGateway, TrustedAuthority, Attacker (forger, replayer, modifier, rogue-gateway and flooder roles) and a broadcast Medium. Experiments include Attacks, Scale, CacheCompare, RsaCompare, RogueGateway and the new DoS flood/rate-limit scenario. The pre-hardening results under results/simulation/ must be regenerated after these protocol and packet-size changes.
 
 **Modelled assumptions.** Cryptographic operations are modelled as CPU service times (assumed desktop-class timings scaled by a per-module cpuSlowdown: devices 8x, gateway 1x; values in simulation/Common.h), not executed RSA/ECDH/AES code. Accept/reject decisions and byte counts are modelled for the revised protocol; the checked-in numeric result tables and charts are from the earlier revision and must not be presented as results for this hardened revision until the experiments are rerun. Delays remain predictions under assumed timings, not cryptographic benchmarks.
 
 Key modelled results:
 
 - **Re-run required.** The previous attack and scale numbers are intentionally not repeated here because the revised M2/M3/M4/DATA packet formats change communication costs and session acceptance checks. Run `./run_all.sh all` (or `run_all.ps1 all` on Windows) to regenerate results for this commit, including the DoS rate-limit experiment.
-- **Scale and caching (RSA-3072, 20 devices).** perSession: 1,608 device bytes/session and 26.11 ms modelled authentication delay. shortLived: 1,118 bytes/session and 25.39 ms, with a 60.0% cache-hit rate and 0.71% gateway CPU. Caching therefore saves mainly communication (and one gateway RSA verification per session); the device's own RSA signing dominates authentication delay, so the delay saving is small. Gateway CPU rose approximately linearly from 0.18% (5 devices) to 2.84% (80 devices) under the stated assumptions, with no saturation observed.
-- **RSA key size (20 devices).** RSA-2048: 10.95 ms and 1,216 bytes/session. RSA-3072: 26.11 ms and 1,608 bytes/session (modelled). The stronger key size thus costs about 2.4x the modelled authentication delay under the stated assumptions.
+- **Re-run required.** Previous scale and RSA-comparison figures were produced before session binding and corrected packet sizes were added. They are not reported as results for this revision; regenerate them with `./run_all.sh all`.
 
