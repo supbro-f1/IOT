@@ -1,13 +1,12 @@
 # OMNeT++ simulation — Smart Home IoT authentication
 
-This directory implements the simulation designed in
-[`../README.md`](../README.md) §10 (modules §10.2–10.6, experiments §10.10,
-metrics §10.11) for the hybrid protocol of §5: **RSA-PSS + ECDH P-256 +
+This directory implements the simulation summarised in Appendix A of
+[`../README.md`](../README.md) for the hybrid protocol of §5: **RSA-PSS + ECDH P-256 +
 HKDF-SHA-256 + AES-128-GCM**, rotating pseudonyms, gateway credential
 caching, TA tracing and revocation.
 
 > **Honesty note — modelled, not measured, cryptography.**
-> This is a *first working version* in the sense of README §10.9: the
+> This is a *first working version* in the sense of README Appendix A: the
 > message flow, state machines, queues, cache and attack decisions are
 > simulated with **modelled** cryptographic outcomes (`sigValid`,
 > `credValid`, `tagValid` — whether the sender held the key a real
@@ -23,17 +22,17 @@ caching, TA tracing and revocation.
 
 ## Modules
 
-| Module | File | Role (README §10) |
+| Module | File | Role (report) |
 |---|---|---|
 | `Medium` | `Medium.h/.cc` | Broadcast home radio: 30 m range, 6 Mbit/s, distance-dependent loss, **per-sender transmission serialization** (a small packet sent back-to-back cannot overtake a large one ahead of it). No MAC collisions — same simplification as CL-CPPA. |
 | `TrustedAuthority` | `TrustedAuthority.h/.cc` | Registration, pseudonym-credential issuance (§5.2), protected pseudonym→identity mapping used only for tracing (§5.5), revocation (§5.6). Wired backhaul to the gateway; never on the radio, never contacted per session. |
-| `HomeGateway` | `HomeGateway.cc` | §10.3 verifier: single CPU queue for challenge signing / M2 verification / data decryption; **cheap checks first** (pending challenge, nonce, revocation list, expiry, used pseudonym, cache lookup) before any RSA verification; credential cache keyed by a 4-byte tag; re-broadcasts the revocation list; reports implausible data to the TA. Also acts as the §10.6 *NetworkMonitor*: it records per-kind decisions (`rx:<kind>:<result>` scalars), cache hits/misses, queue length and CPU utilisation. |
-| `IoTDevice` | `IoTDevice.cc` | §10.2 constrained device: full M1–M4 state machine on its own slowed CPU queue, session timeouts/retries, AES-GCM protected telemetry, and the two credential policies of §9.6/§11.1 (`perSession` vs `shortLived`). One device may take the `misbehaving` insider role. |
-| `Attacker` | `Attacker.cc` | §10.5 roles that map to §7.1: `forger` (impersonation with invented credentials), `replayer` (re-sends an overheard M2), `modifier` (alters an AES-GCM data packet after encryption). Ground-truth labels are used **only** for counting, never for decisions. |
+| `HomeGateway` | `HomeGateway.cc` | Gateway verifier (§§5.3, 8): single CPU queue for challenge signing / M2 verification / data decryption; **cheap checks first** (pending challenge, nonce, revocation list, expiry, used pseudonym, cache lookup) before any RSA verification; credential cache keyed by a 4-byte tag; re-broadcasts the revocation list; reports implausible data to the TA. Also acts as the *NetworkMonitor*: it records per-kind decisions (`rx:<kind>:<result>` scalars), cache hits/misses, queue length and CPU utilisation. |
+| `IoTDevice` | `IoTDevice.cc` | Constrained device (§5): full M1–M4 state machine on its own slowed CPU queue, session timeouts/retries, AES-GCM protected telemetry, and the two credential policies of §9.6 (`perSession` vs `shortLived`). One device may take the `misbehaving` insider role. |
+| `Attacker` | `Attacker.cc` | Roles that map to §7.1: `forger` (impersonation with invented credentials), `replayer` (re-sends an overheard M2), `modifier` (alters an AES-GCM data packet after encryption). Ground-truth labels are used **only** for counting, never for decisions. |
 
-The §10.7 layout is kept, with two deliberate deviations: statistics are
+The suggested project layout is kept, with two deliberate deviations: statistics are
 collected where they are produced (gateway/devices/TA) and aggregated by
-`analyze_sim.py` — the monitor *function* of §10.6 without a separate
+`analyze_sim.py` — the monitor *function* without a separate
 pass-through module — and attackers are one module type parameterised by
 `role`, as in CL-CPPA.
 
@@ -64,7 +63,7 @@ Two improvements came out of the adaptation:
    §9.6), issued by the gateway in M3 after a full presentation. This
    keeps the §9.6 saving (804 B on M2) without the lookup problem, at
    the cost of sessions under one short-lived credential being linkable
-   by the tag — exactly the §11 trade-off, now measurable.
+   by the tag — exactly the §9.6 trade-off, now measurable.
 2. **Cheap-first verification order.** §5.3 lists TA-credential
    verification first; the gateway here checks pending challenge, nonce,
    revocation, expiry, used-pseudonym and cache *before* any RSA
@@ -123,18 +122,18 @@ Raw results land in `results/`; the analyser writes
 [`../results/simulation/summary.md`](../results/simulation/summary.md)
 and PNG charts next to it.
 
-## Experiments (`omnetpp.ini`, README §10.10)
+## Experiments (`omnetpp.ini`, README Appendix A)
 
 | Config | Question | Settings |
 |---|---|---|
 | `Demo` | GUI walkthrough | 8 devices, 1 attacker of each kind, 1 misbehaving device, short-lived credentials |
-| `Attacks` | §10.10 replay / modification / impersonation (+ insider tracing) | 20 devices, per-session pseudonyms, 3 repetitions, 60 s |
-| `Scale` | §10.10 device count + credential caching (§9.6 Modes A/B) | 5/10/20/40/80 devices × `perSession`/`shortLived`, RSA-3072, 2 reps |
+| `Attacks` | Replay / modification / impersonation (+ insider tracing) | 20 devices, per-session pseudonyms, 3 repetitions, 60 s |
+| `Scale` | Device count + credential caching (§9.6 Modes A/B) | 5/10/20/40/80 devices × `perSession`/`shortLived`, RSA-3072, 2 reps |
 | `CacheCompare` | Cache benefit isolated | 10/40 devices, short-lived reuse, cache on vs off |
-| `RsaCompare` | §10.10 RSA-2048 vs RSA-3072 | 20 devices, both key sizes, 2 reps |
+| `RsaCompare` | RSA-2048 vs RSA-3072 | 20 devices, both key sizes, 2 reps |
 | `SlowDevices` | What-if: constrained CPUs | `Scale` grid with device `cpuSlowdown = 30` (assumption) |
 
-Metrics (§10.11): authentication delay (`IoTDevice.authDelay`),
+Metrics: authentication delay (`IoTDevice.authDelay`),
 communication overhead (packet byte lengths from §9; the analyser
 reports device-side bytes/session — REQ + M2 + data — so compare
 *between* configs, not as a total-session figure), success rate and
@@ -144,7 +143,7 @@ utilisation and queueing delay (`procDelay`, `queueLength`).
 ## Limitations and next steps
 
 - Modelled crypto timings (see the honesty note). Next step per
-  README §10.9: a small OpenSSL benchmark program (RSA-PSS sign/verify
+  Appendix A: a small OpenSSL benchmark program (RSA-PSS sign/verify
   for 2048/3072, ECDH P-256, AES-128-GCM on this machine and, ideally, a
   constrained board), then replace the constants in `Common.h` — the
   simulation structure does not change. Implementing the *real*

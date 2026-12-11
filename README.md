@@ -8,14 +8,7 @@ The proposed original contribution is a **pseudonym-rotating smart-home authenti
 
 ## Repository guide — implementation status
 
-The report below is the design and analysis. The repository now also contains a working first implementation of the simulation designed in §10:
-
-| Path | Content |
-|---|---|
-| `simulation/` | OMNeT++ 6 simulation (`SmartHome.ned`, `IoTDevice`, `HomeGateway`, `TrustedAuthority`, `Attacker`, broadcast `Medium`): the full M1–M4 mutual authentication, per-session vs short-lived pseudonym policies with gateway credential caching, replay/modification/impersonation attackers, and tracing + revocation of a misbehaving device. See `simulation/README.md` for the module map, experiments and limitations. |
-| `results/simulation/` | Generated results: `summary.md` tables and charts for the Attacks, Scale (device count × credential policy), CacheCompare and RSA-2048-vs-3072 experiments. |
-
-**Status and honesty note:** the simulation models cryptographic *outcomes and CPU costs* (assumed desktop timings scaled for constrained devices — see `simulation/Common.h` and `simulation/README.md`), it does not yet execute real RSA-PSS/ECDH/AES-GCM code. Byte counts and accept/reject decisions are exact for the modelled protocol; delay/CPU figures are predictions under the stated timing assumptions, to be replaced by benchmark measurements of a real implementation (§10.9). Two refinements found while implementing, both documented in `simulation/README.md`: cached-mode presentations carry a 4-byte cache tag instead of dropping the credential reference entirely (§9.6), and the gateway runs cheap checks (challenge/nonce/revocation/expiry/cache) before any RSA verification (§5.3 order).
+> GitHub note (not part of the report): the OMNeT++ simulation described in Appendix A is implemented in `simulation/` (see `simulation/README.md` for build/run instructions) with generated tables and charts in `results/simulation/`. Sections 1–11 below follow the assignment's required report structure.
 
 ## 1\. Introduction
 
@@ -773,7 +766,7 @@ For one authentication session, excluding initial registration\:
 | Cryptographic operation | Total |
 |--------|--------|
 | RSA-PSS signature generation | 3 |
-| RSA-PSS signature verification | 3 |
+| RSA-PSS signature verification | 4 |
 | ECDH key-pair generation | 2 |
 | ECDH shared-secret calculation | 2 |
 | HKDF-SHA-256 | 2 |
@@ -786,14 +779,14 @@ The three signature generations are\:
 2. Device signs its authentication response.
 3. Gateway signs its confirmation.
 
-The three signature verifications are\:
+The four signature verifications are\:
 
 1. Device verifies the initial gateway challenge.
 2. Gateway verifies the Trusted Authority credential.
 3. Gateway verifies the device authentication response.
 4. Device verifies the gateway confirmation.
 
-**Correction to the total\:** There are **four** signature verifications when the credential signature is checked in every session. If the gateway has already validated and safely cached a still-valid credential, the credential verification can be omitted from subsequent sessions. The total then becomes three signature verifications.
+**Note on caching\:** The fourth verification (Trusted Authority credential) is the one a gateway cache hit skips for a still-valid cached credential (§9.6), reducing later sessions to 3 verifications. The baseline count below is the uncached (Mode A) session.
 
 The baseline per-session count is therefore\:
 
@@ -804,6 +797,8 @@ The baseline per-session count is therefore\:
 - 2 key derivations.
 - 1 AES-GCM encryption.
 - 1 AES-GCM decryption.
+
+**Hash and MAC counts (for completeness, cf. assignment §5.1)\:** SHA-256 message hashing is included in the signature counts above (one hash of the signed message by the signer and one by the verifier for each of M1, M2 and M3: 6 message-hash evaluations per session), plus the HMAC-SHA-256 rounds internal to the 2 HKDF key derivations. Separate per-packet MAC computations\: **0** — the AES-GCM authentication tag fulfils the MAC role for protected data (§6.3), and adding HMAC to the same packets would duplicate it (§5.1).
 
 ### 8.3 Computational Cost Optimization
 
@@ -941,18 +936,18 @@ This estimate represents the four application-layer messages for one complete se
 
 ### 9.6 Effect of Credential Caching
 
-If the gateway has already validated a credential and the protocol permits its reuse, the credential and its Trusted Authority signature do not need to be transmitted again.
+If the gateway has already validated a credential and the protocol permits its reuse, the credential and its Trusted Authority signature do not need to be transmitted again. Instead, the device presents a 4-byte cache tag issued by the gateway in the previous session's M3, by which the gateway retrieves the validated credential. Some credential reference must be sent: omitting it altogether would leave the gateway unable to identify the cache entry among multiple devices.
 
-The reduction is\:
+The net reduction is\: 808 bytes of credential and TA signature are replaced by a 4-byte cache tag, saving\:
 
 \[
-808\ bytes
+808 - 4 = 804\ bytes
 \]
 
 The resulting communication cost is\:
 
 \[
-2198 - 808 = 1390\ bytes
+2198 - 804 = 1394\ bytes
 \]
 
 However, this optimization means the same pseudonym and public key may be reused across multiple sessions during the credential's validity period. This weakens unlinkability during that period.
@@ -960,301 +955,13 @@ However, this optimization means the same pseudonym and public key may be reused
 Therefore, the project should compare two modes\:
 
 - **Mode A — Stronger unlinkability\:** New pseudonym and credential for every session; estimated 2,198 bytes.
-- **Mode B — Lower communication cost\:** Reuse a short-lived credential; estimated 1,390 bytes per subsequent session, but sessions using the same credential can be linked.
+- **Mode B — Lower communication cost\:** Reuse a short-lived credential; estimated 1,394 bytes per subsequent session, but sessions using the same credential can be linked.
 
 This comparison is part of the proposed contribution: evaluating the trade-off between privacy and communication overhead.
 
 ---
 
-## 10\. OMNeT++ Simulation Design
-
-OMNeT++ will be used to simulate the communication behavior and performance of the proposed authentication scheme.
-
-The simulation will model smart-home devices, a gateway, a Trusted Authority, and attackers.
-
-The actual cryptographic algorithms should be implemented using a cryptographic library such as OpenSSL in the C++ modules. OMNeT++ will manage the simulation events and network communication.
-
-### 10.1 Main Simulation Modules
-
-**IoTDevice**
-
-Creates authentication requests, signs messages, performs ECDH and AES-GCM operations
-
-**HomeGateway**
-
-Verifies credentials and signatures, establishes sessions, forwards protected messages
-
-**TrustedAuthority**
-
-Registers devices, issues credentials, manages pseudonyms and revocation
-
----
-
-**Attacker**
-
-Attempts replay, impersonation and message modification
-
-**NetworkMonitor**
-
-Measures delay, communication overhead, successful authentication and rejected attacks
-
-### 10.2 IoTDevice Module
-
-The IoTDevice module represents a smart-home device.
-
-It should\:
-
-- Generate authentication messages.
-- Generate nonces.
-- Generate ECDH ephemeral keys.
-- Create RSA-PSS signatures.
-- Verify gateway signatures.
-- Derive session keys.
-- Encrypt and decrypt data using AES-GCM.
-- Record authentication completion time.
-
-### 10.3 HomeGateway Module
-
-The HomeGateway module represents the smart-home gateway.
-
-It should\:
-
-- Receive device authentication requests.
-- Verify Trusted Authority credentials.
-- Verify RSA-PSS signatures.
-- Check nonce freshness.
-- Establish ECDH shared secrets.
-- Derive session keys.
-- Process encrypted data.
-- Reject invalid authentication attempts.
-
-### 10.4 TrustedAuthority Module
-
-The TrustedAuthority module should\:
-
-- Register devices.
-- Generate pseudonyms.
-- Issue signed credentials.
-- Store identity mappings.
-- Process credential revocation.
-- Support authorized identity tracing.
-
-### 10.5 Attacker Module
-
-The attacker module will simulate unauthorized network activity.
-
-It will support\:
-
-- Replay attacks.
-- Message modification attacks.
-- Impersonation attempts.
-- Invalid credential attempts.
-
-### 10.6 NetworkMonitor Module
-
-The NetworkMonitor module collects performance data.
-
-It should record\:
-
-- Authentication delay.
-- Total bytes transmitted.
-- Number of successful authentications.
-- Number of rejected authentication attempts.
-- Number of successful replay attempts.
-- Number of successful impersonation attempts.
-- Cryptographic operation counts.
-- Average gateway processing time.
-
-### 10.7 Suggested OMNeT++ Project Structure
-
-```
-SmartHomeCrypto/
-│
-├── src/
-│   ├── IoTDevice.cc
-│   ├── IoTDevice.h
-│   ├── HomeGateway.cc
-│   ├── HomeGateway.h
-│   ├── TrustedAuthority.cc
-│   ├── TrustedAuthority.h
-│   ├── Attacker.cc
-│   ├── Attacker.h
-│   ├── NetworkMonitor.cc
-│   └── NetworkMonitor.h
-│
-├── simulations/
-│   ├── omnetpp.ini
-│   └── SmartHome.ned
-│
-├── messages/
-│   └── CryptoMessage.msg
-│
-└── README.md
-```
-
-
-
-### 10.8 Simulation Configuration
-
-The simulation can start with\:
-
-- 5 smart-home devices.
-- 1 home gateway.
-- 1 Trusted Authority.
-- 1 attacker.
-- 1 network monitor.
-
-The number of smart-home devices can then be increased to evaluate scalability.
-
-A sample initial configuration\:
-
-```
-[General]
-network = SmartHome
-
-sim-time-limit = 100s
-
-*.numDevices = 5
-
-*.device[*].sendInterval = 5s
-
-*.gateway.enableCredentialCache = true
-
-*.attacker.enabled = true
-
-*.monitor.enabled = true
-```
-
-
-
-This is an illustrative configuration. The actual parameter names must match the NED module definitions created in the project.
-
-### 10.9 Cryptographic Implementation
-
-OMNeT++ itself handles simulation and event scheduling. It does not automatically provide the full RSA, ECDH, or AES-GCM protocol implementation.
-
-The C++ modules should call a cryptographic library such as OpenSSL to perform the real cryptographic operations.
-
-The implementation should use\:
-
-- RSA-PSS with SHA-256.
-- ECDH using P-256.
-- HKDF with SHA-256.
-- AES-128-GCM.
-- Secure random-number generation.
-
-For the first working version, the group can implement the message flow and record message sizes before adding all cryptographic operations. After the network model works, the real cryptographic operations can be integrated and measured.
-
-### 10.10 Performance Experiments
-
-The group should conduct the following experiments.
-
-| Experiment | Purpose | Expected measurement |
-|--------|--------|--------|
-| Different numbers of devices | Evaluate scalability | Authentication delay |
-| RSA-2048 vs RSA-3072 | Evaluate key-size overhead | Signing and verification time |
-| Credential caching enabled/disabled | Evaluate caching benefit | Delay and transmitted bytes |
-| Replay attack enabled | Test replay protection | Number of rejected replay messages |
-| Message modification enabled | Test message integrity | Number of detected modifications |
-| Impersonation enabled | Test authentication security | Number of rejected impersonation attempts |
-| Different message rates | Evaluate network load | Packet delivery and delay |
-
-### 10.11 Performance Metrics
-
-The following metrics will be collected.
-
-**1\. Authentication delay**
-
-\[
-T_{auth} = T_{completion} - T_{start}
-\]
-
-This measures the time required to complete authentication.
-
-**2\. Communication overhead**
-
-\[
-C_{total} = \sum_{i=1}^{n} Size(M_i)
-\]
-
-This measures the total number of bytes exchanged during authentication.
-
-**3\. Authentication success rate**
-
-\[
-SuccessRate =
-\frac{SuccessfulSessions}{TotalAttempts}
-\times 100
-\]
-
-**4\. Attack rejection rate**
-
-\[
-RejectionRate =
-\frac{RejectedAttackAttempts}{TotalAttackAttempts}
-\times 100
-\]
-
-**5\. Average cryptographic processing time**
-
-\[
-T_{crypto} =
-T_{sign} + T_{verify} + T_{ECDH} + T_{AES}
-\]
-
-This metric should be collected separately from network transmission delay.
-
-### 10.12 Expected Results
-
-The following are hypotheses to test, not measured results\:
-
-- RSA-3072 is expected to require more processing time and larger signatures than RSA-2048.
-- AES-GCM should provide efficient protection for repeated data communication after session establishment.
-- ECDH should avoid sending an encrypted session key and provide forward secrecy when correctly implemented with fresh ephemeral keys.
-- Credential caching should reduce repeated credential-verification cost.
-- Credential reuse may reduce communication overhead but weaken unlinkability during the credential's validity period.
-- Replay and modification attempts should be rejected when freshness and cryptographic verification are implemented correctly.
-
-The final report should replace these expectations with actual simulation results, tables, and graphs.
-
----
-
-## 11\. Original Contribution
-
-The proposed contribution is a **Privacy-Aware Smart Home Authentication Scheme with Configurable Pseudonym Rotation and Credential Caching**\.
-
-The project does not claim to invent RSA, AES, or ECDH. Its contribution is the design and evaluation of how these established algorithms work together in a smart-home authentication protocol.
-
-The proposed contribution has three main elements.
-
-### 11.1 Configurable Pseudonym Rotation
-
-The system supports two credential policies\:
-
-- Session-based pseudonyms: a new pseudonym and credential are used for every session.
-- Short-lived pseudonyms: a credential is reused for multiple sessions within a limited validity period.
-
-This allows the group to study the trade-off between unlinkability and communication overhead.
-
-### 11.2 Gateway Credential Caching
-
-The gateway can cache previously validated credentials to reduce repeated verification operations.
-
-The cache must support expiration and revocation. A revoked credential must not remain usable merely because it was previously validated.
-
-### 11.3 Privacy and Performance Comparison
-
-The project compares the two credential policies using\:
-
-- Authentication delay.
-- Communication overhead.
-- Credential verification cost.
-- Unlinkability limitations.
-- Authentication success rate.
-
-This gives the project a measurable contribution rather than simply combining cryptographic algorithms.
-
-## 12\. Conclusion and Future Improvements
+## 10\. Conclusion and Future Improvements
 
 This project proposed a hybrid cryptographic authentication system for smart-home IoT networks.
 
@@ -1264,7 +971,9 @@ The protocol provides mutual authentication, message integrity, confidentiality,
 
 The communication cost was estimated at 2,198 bytes for one complete authentication session under the stated assumptions. The computational analysis identified the RSA, ECDH, HKDF, and AES-GCM operations performed by the participating entities.
 
-OMNeT++ will be used to evaluate the protocol under different network conditions and attack scenarios. The simulation will measure authentication delay, communication overhead, success rates, and attack rejection.
+An OMNeT++ simulation of this protocol was implemented and evaluated (Appendix A; code and full results are in the simulation/ and results/simulation/ directories). Under clearly stated modelled CPU-time assumptions, forged, replayed and modified packets were not accepted, the misbehaving device was traced and revoked, and short-lived credential caching reduced transmitted bytes by about 30% at a small delay saving (Appendix A).
+
+The original contribution of this work is the configurable pseudonym-rotation and gateway credential-caching design (§9.6) together with its quantified privacy/performance trade-off: per-session pseudonyms (Mode A) give stronger unlinkability at a full 2,198-byte session, while short-lived cached credentials (Mode B) reduce later sessions to about 1,394 bytes at the cost of linkability within the credential validity period. Appendix A quantifies this trade-off in simulation.
 
 Future improvements may include\:
 
@@ -1277,7 +986,7 @@ Future improvements may include\:
 
 ---
 
-## 13\. References
+## 11\. References
 
 The following references provide standards and related research for the proposed design. The standards support the cryptographic mechanisms, while the research papers provide context for privacy-preserving smart-home authentication.
 
@@ -1317,28 +1026,17 @@ The following references provide standards and related research for the proposed
 
 ---
 
-## 14\. Suggested Group Work Distribution
+## Appendix A\. OMNeT++ Simulation Results (Bonus Evaluation)
 
-For a group of three students\:
+An OMNeT++ 6 simulation of the protocol in §5 was implemented (code: simulation/; full tables and charts: results/simulation/summary.md). Its modules are IoTDevice, HomeGateway, TrustedAuthority, Attacker (forger, replayer and modifier roles) and a broadcast Medium. Experiments ran for 60 simulated seconds each: Attacks (20 devices, per-session pseudonyms, all attacks plus one misbehaving device, 3 repetitions), Scale (5–80 devices, perSession vs shortLived), CacheCompare (gateway cache on vs off) and RsaCompare (RSA-2048 vs RSA-3072).
 
-| Member | Main responsibility | Deliverables |
-|--------|--------|--------|
-| Member 1 | Cryptographic protocol | RSA, ECDH, AES-GCM, registration and authentication |
-| Member 2 | Security and privacy analysis | Attack scenarios, requirements, threat model, references |
-| Member 3 | OMNeT++ simulation and performance | Network modules, experiments, metrics, graphs |
+**Modelled assumptions.** Cryptographic operations are modelled as CPU service times (assumed desktop-class timings scaled by a per-module cpuSlowdown: devices 8x, gateway 1x; values in simulation/Common.h), not executed RSA/ECDH/AES code. Accept/reject decisions and byte counts are exact for the modelled protocol; delays are predictions under these stated assumptions and must be replaced by benchmark measurements of a real implementation before being quoted as measurements.
 
-All members should understand the entire protocol because the professor expects everyone to participate in the presentation.
+Key modelled results:
 
----
+- **Attacks.** Forged packets: 336 received, 0 accepted (318 bad credential, 18 unknown session). Replayed M2 packets: 286 received, all 286 rejected as replay. Modified data packets: 2,973 received, 0 accepted (2,947 AES-GCM tag failures; 26 arrived after their session had closed). Honest packets: 99.28% accepted (13 late data packets counted as noSession). The misbehaving device's implausible data was accepted cryptographically in all 3 runs — by design, since plausibility is an external check — then traced correctly (3/3) and revoked; its 31 later attempts were rejected as revoked and the TA refused 31 further credential issuances.
+- **Scale and caching (RSA-3072, 20 devices).** perSession: 1,608 device bytes/session and 26.11 ms modelled authentication delay. shortLived: 1,118 bytes/session and 25.39 ms, with a 60.0% cache-hit rate and 0.71% gateway CPU. Caching therefore saves mainly communication (and one gateway RSA verification per session); the device's own RSA signing dominates authentication delay, so the delay saving is small. Gateway CPU rose approximately linearly from 0.18% (5 devices) to 2.84% (80 devices) under the stated assumptions, with no saturation observed.
+- **RSA key size (20 devices).** RSA-2048: 10.95 ms and 1,216 bytes/session. RSA-3072: 26.11 ms and 1,608 bytes/session (modelled). The stronger key size thus costs about 2.4x the modelled authentication delay under the stated assumptions.
 
-## 15\. Important Points Before Submission
+This simulation is a bonus evaluation supporting §§8–9; it is not required by the assignment. Its limitations are those of §7.7 plus the simulation simplifications documented in simulation/README.md (no MAC collisions, no network-layer identifiers, credential issuance and tracing modelled over protected off-radio channels). It can be reproduced with run_all.sh (Linux/MSYS2) or run_all.ps1 (Windows).
 
-There are several technical details your group must settle before presenting this as a completed implementation\:
-
-1. **RSA and ECC are different cryptographic families.** This report uses them together in a hybrid protocol. If your professor's phrase "one crypto system" means one algorithm family only, confirm that RSA plus ECC is acceptable.
-2. **The communication figures are estimates.** They depend on the exact credential encoding and message format. Recalculate them from your implemented packet structures.
-3. **The security claims are informal.** They are not a formal proof. In particular, unlinkability depends on network metadata and the pseudonym rotation policy.
-4. **Non-repudiation requires more than encryption.** It relies on digital signatures, trustworthy key ownership, and protected audit records.
-5. **The simulation results are not available yet.** Do not put expected results in the report as if OMNeT++ has already measured them.
-
-**My recommendation\:** Keep the main implementation as RSA-PSS + ECDH + AES-GCM + SHA-256. Treat RSA-OAEP and HMAC as supporting alternatives to discuss, not operations that must all run in every session. This gives the project a clear protocol, a manageable implementation, and a meaningful performance comparison.
