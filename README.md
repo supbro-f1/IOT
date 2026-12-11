@@ -6,6 +6,17 @@ This report is structured around your professor’s assignment: a real-world aut
 
 The proposed original contribution is a **pseudonym-rotating smart-home authentication design with gateway-side credential caching and authorized identity tracing**\. The design and cost figures below are a proposal to analyze and simulate, not claims that the system has already been implemented or formally proven secure.
 
+## Repository guide — implementation status
+
+The report below is the design and analysis. The repository now also contains a working first implementation of the simulation designed in §10:
+
+| Path | Content |
+|---|---|
+| `simulation/` | OMNeT++ 6 simulation (`SmartHome.ned`, `IoTDevice`, `HomeGateway`, `TrustedAuthority`, `Attacker`, broadcast `Medium`): the full M1–M4 mutual authentication, per-session vs short-lived pseudonym policies with gateway credential caching, replay/modification/impersonation attackers, and tracing + revocation of a misbehaving device. See `simulation/README.md` for the module map, experiments and limitations. |
+| `results/simulation/` | Generated results: `summary.md` tables and charts for the Attacks, Scale (device count × credential policy), CacheCompare and RSA-2048-vs-3072 experiments. |
+
+**Status and honesty note:** the simulation models cryptographic *outcomes and CPU costs* (assumed desktop timings scaled for constrained devices — see `simulation/Common.h` and `simulation/README.md`), it does not yet execute real RSA-PSS/ECDH/AES-GCM code. Byte counts and accept/reject decisions are exact for the modelled protocol; delay/CPU figures are predictions under the stated timing assumptions, to be replaced by benchmark measurements of a real implementation (§10.9). Two refinements found while implementing, both documented in `simulation/README.md`: cached-mode presentations carry a 4-byte cache tag instead of dropping the credential reference entirely (§9.6), and the gateway runs cheap checks (challenge/nonce/revocation/expiry/cache) before any RSA verification (§5.3 order).
+
 ## 1\. Introduction
 
 The Internet of Things (IoT) connects physical devices to networks so that they can exchange information and perform actions automatically. A smart home is an IoT environment containing devices such as smart cameras, door locks, lights, motion sensors, thermostats, and appliances.

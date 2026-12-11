@@ -1,0 +1,10 @@
+# Build output and raw simulation results (summaries in results/simulation/ are kept)
+out/
+simulation/Makefile
+simulation/iot_sim.exe
+simulation/results/*.sca
+simulation/results/*.vec
+simulation/results/*.vci
+simulation/results/*.out
+__pycache__/
+*.pyc
