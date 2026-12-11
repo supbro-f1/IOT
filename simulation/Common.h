@@ -19,10 +19,21 @@
 #pragma once
 
 #include <omnetpp.h>
+#include <iomanip>
+#include <sstream>
 #include <string>
 #include <vector>
 
 using namespace omnetpp;
+
+// Simulation RNG only: models fresh 128-bit values; not a production CSPRNG.
+inline std::string random128Hex(cComponent* component) {
+  std::ostringstream out;
+  out << std::hex << std::setfill('0');
+  for (int i = 0; i < 4; ++i)
+    out << std::setw(8) << component->getRNG(0)->intRand();
+  return out.str();
+}
 
 // Protocol message kinds (README.md section 5.3-5.4)
 enum MsgKind {
@@ -84,9 +95,9 @@ class AuthPkt : public cPacket {
   int destModule = -1;    // modelled link-layer addressing (broadcast medium)
   int originModule = -1;  // statistics / routing only, never a crypto input
   long sessionId = -1;
-  long nonceGw = 0;
-  long nonceDev = 0;
-  long pseudonym = -1;    // full mode only
+  std::string nonceGw;
+  std::string nonceDev;
+  std::string pseudonym;  // 128-bit random value; full mode only
   long cacheTag = 0;      // cached mode only (4 B on the wire, see below)
   long credentialSerial = 0;
   simtime_t expiry = SIMTIME_ZERO;
@@ -108,7 +119,7 @@ class AuthPkt : public cPacket {
 //  their own verification. The gateway still re-broadcasts it on air.)
 class RevocationPkt : public cPacket {
  public:
-  std::vector<long> pseudonyms;
+  std::vector<std::string> pseudonyms;
   explicit RevocationPkt(const char* name = nullptr) : cPacket(name) {}
   RevocationPkt(const RevocationPkt&) = default;
   RevocationPkt* dup() const override { return new RevocationPkt(*this); }

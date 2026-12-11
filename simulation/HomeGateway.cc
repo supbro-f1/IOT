@@ -42,16 +42,16 @@ class HomeGateway : public cSimpleModule, public RadioNode {
   };
   struct Pending {
     int deviceModule = -1;
-    long nonceGw = 0;
+    std::string nonceGw;
     simtime_t createdAt = SIMTIME_ZERO;
   };
   struct ActiveSession {
     long sessionId = -1;
-    long pseudonym = -1;
+    std::string pseudonym;
     long cacheTag = 0;
   };
   struct CacheEntry {
-    long pseudonym = -1;
+    std::string pseudonym;
     simtime_t expiry = SIMTIME_ZERO;
   };
 
@@ -64,10 +64,10 @@ class HomeGateway : public cSimpleModule, public RadioNode {
   void doChallenge(AuthPkt* pkt);
   Result doAuth(AuthPkt* pkt);
   Result doData(AuthPkt* pkt);
-  Result decideAuth(AuthPkt* pkt, bool& cacheHit, long& pseudoOut);
+  Result decideAuth(AuthPkt* pkt, bool& cacheHit, std::string& pseudoOut);
   void recordDecision(AuthPkt* pkt, Result r);
   void broadcastRevocations();
-  long pseudoByTag(long tag) const;
+  std::string pseudoByTag(long tag) const;
   void transmit(AuthPkt* pkt) { medium_->transmit(this, this, pkt); }
 
   Medium* medium_ = nullptr;
@@ -89,9 +89,9 @@ class HomeGateway : public cSimpleModule, public RadioNode {
   std::map<long, Pending> pending_;
   std::map<int, ActiveSession> active_;
   std::map<long, CacheEntry> cacheByTag_;
-  std::set<long> usedPseudonyms_;
-  std::set<long> revokedPseudonyms_;
-  std::vector<long> latestRevoked_;
+  std::set<std::string> usedPseudonyms_;
+  std::set<std::string> revokedPseudonyms_;
+  std::vector<std::string> latestRevoked_;
   std::map<std::string, long> rx_;
 
   long nextSession_ = 1;
@@ -149,7 +149,7 @@ void HomeGateway::handleMessage(cMessage* msg) {
   if (auto* rev = dynamic_cast<RevocationPkt*>(msg)) {
     ++revocationNotices_;
     latestRevoked_ = rev->pseudonyms;
-    for (long p : rev->pseudonyms) {
+    for (const std::string& p : rev->pseudonyms) {
       revokedPseudonyms_.insert(p);
       for (auto it = cacheByTag_.begin(); it != cacheByTag_.end();) {
         if (it->second.pseudonym == p) it = cacheByTag_.erase(it); else ++it;
@@ -210,9 +210,9 @@ void HomeGateway::recordDecision(AuthPkt* pkt, Result r) {
   rx_[std::string(truthName(pkt->truth)) + ":" + resultName(r)]++;
 }
 
-long HomeGateway::pseudoByTag(long tag) const {
+std::string HomeGateway::pseudoByTag(long tag) const {
   auto it = cacheByTag_.find(tag);
-  return it == cacheByTag_.end() ? -1 : it->second.pseudonym;
+  return it == cacheByTag_.end() ? std::string() : it->second.pseudonym;
 }
 
 simtime_t HomeGateway::authCostUs(AuthPkt* pkt) {
@@ -222,10 +222,10 @@ simtime_t HomeGateway::authCostUs(AuthPkt* pkt) {
   if (itp == pending_.end()) return us(t);
   if (simTime() - itp->second.createdAt > challengeLifetime_) return us(t);
   if (pkt->nonceGw != itp->second.nonceGw) return us(t);
-  long pseudo = pkt->cachedCred ? pseudoByTag(pkt->cacheTag) : pkt->pseudonym;
-  if (pseudo >= 0 && revokedPseudonyms_.count(pseudo)) return us(t);
+  std::string pseudo = pkt->cachedCred ? pseudoByTag(pkt->cacheTag) : pkt->pseudonym;
+  if (!pseudo.empty() && revokedPseudonyms_.count(pseudo)) return us(t);
   if (!pkt->cachedCred && pkt->expiry <= simTime()) return us(t);
-  if (policy_ != "shortLived" && pseudo >= 0 && usedPseudonyms_.count(pseudo)) return us(t);
+  if (policy_ != "shortLived" && !pseudo.empty() && usedPseudonyms_.count(pseudo)) return us(t);
   if (pkt->cachedCred) {
     auto itc = cacheByTag_.find(pkt->cacheTag);
     if (itc == cacheByTag_.end() || itc->second.expiry <= simTime()) return us(t);
@@ -248,9 +248,9 @@ simtime_t HomeGateway::dataCostUs(AuthPkt* pkt) {
   return us(t);
 }
 
-Result HomeGateway::decideAuth(AuthPkt* pkt, bool& cacheHit, long& pseudoOut) {
+Result HomeGateway::decideAuth(AuthPkt* pkt, bool& cacheHit, std::string& pseudoOut) {
   cacheHit = false;
-  pseudoOut = -1;
+  pseudoOut.clear();
   auto itp = pending_.find(pkt->sessionId);
   if (itp == pending_.end())
     return pkt->truth == T_REPLAYED ? R_REPLAY : R_UNKNOWN_SESSION;
@@ -259,10 +259,10 @@ Result HomeGateway::decideAuth(AuthPkt* pkt, bool& cacheHit, long& pseudoOut) {
     return R_REPLAY;
   }
   if (pkt->nonceGw != itp->second.nonceGw) return R_REPLAY;
-  long pseudo = pkt->cachedCred ? pseudoByTag(pkt->cacheTag) : pkt->pseudonym;
-  if (pseudo >= 0 && revokedPseudonyms_.count(pseudo)) return R_REVOKED;
+  std::string pseudo = pkt->cachedCred ? pseudoByTag(pkt->cacheTag) : pkt->pseudonym;
+  if (!pseudo.empty() && revokedPseudonyms_.count(pseudo)) return R_REVOKED;
   if (!pkt->cachedCred && pkt->expiry <= simTime()) return R_EXPIRED;
-  if (policy_ != "shortLived" && pseudo >= 0 && usedPseudonyms_.count(pseudo)) return R_REPLAY;
+  if (policy_ != "shortLived" && !pseudo.empty() && usedPseudonyms_.count(pseudo)) return R_REPLAY;
   if (pkt->cachedCred) {
     auto itc = cacheByTag_.find(pkt->cacheTag);
     if (itc == cacheByTag_.end() || itc->second.expiry <= simTime()) {
@@ -282,14 +282,14 @@ Result HomeGateway::decideAuth(AuthPkt* pkt, bool& cacheHit, long& pseudoOut) {
 
 Result HomeGateway::doAuth(AuthPkt* pkt) {
   bool cacheHit = false;
-  long pseudo = -1;
+  std::string pseudo;
   Result r = decideAuth(pkt, cacheHit, pseudo);
   if (r != RES_OK) return r;
 
   auto itp = pending_.find(pkt->sessionId);
   int deviceModule = itp->second.deviceModule;
   pending_.erase(itp);
-  if (pseudo >= 0) usedPseudonyms_.insert(pseudo);
+  if (!pseudo.empty()) usedPseudonyms_.insert(pseudo);
 
   long tag = pkt->cachedCred ? pkt->cacheTag : 0;
   if (!pkt->cachedCred && cacheEnabled_ && policy_ == "shortLived") {
@@ -346,7 +346,7 @@ void HomeGateway::doChallenge(AuthPkt* pkt) {
     if (it->second.deviceModule == pkt->originModule) it = pending_.erase(it); else ++it;
   }
   long sid = nextSession_++;
-  long nonce = intrand(1000000000);
+  std::string nonce = random128Hex(this);
   Pending p;
   p.deviceModule = pkt->originModule;
   p.nonceGw = nonce;

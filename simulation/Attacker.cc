@@ -112,7 +112,7 @@ void Attacker::handleMessage(cMessage* msg) {
     fake->destModule = pkt->originModule;
     fake->originModule = getId();
     fake->sessionId = -1000000 - forgedCounter_++;
-    fake->nonceGw = intrand(1000000000);
+    fake->nonceGw = random128Hex(this);
     fake->sigValid = false;
     fake->truth = T_ROGUE_GATEWAY;
     fake->setByteLength(m1Bytes(rsaBits_));
@@ -129,8 +129,8 @@ void Attacker::handleMessage(cMessage* msg) {
     fake->originModule = getId();
     fake->sessionId = pkt->sessionId;
     fake->nonceGw = pkt->nonceGw;
-    fake->nonceDev = intrand(1000000000);
-    fake->pseudonym = 900000 + forgedCounter_++;
+    fake->nonceDev = random128Hex(this);
+    fake->pseudonym = random128Hex(this);
     fake->credValid = false;  // no TA signature behind this pseudonym
     fake->sigValid = false;   // and no device private key
     fake->truth = T_FORGED;
