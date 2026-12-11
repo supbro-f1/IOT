@@ -43,11 +43,13 @@ class HomeGateway : public cSimpleModule, public RadioNode {
   struct Pending {
     int deviceModule = -1;
     std::string nonceGw;
+    std::string ephemeralPublicKey;
     simtime_t createdAt = SIMTIME_ZERO;
   };
   struct ActiveSession {
     long sessionId = -1;
     std::string pseudonym;
+    std::string transcriptBinding;
     long cacheTag = 0;
   };
   struct CacheEntry {
@@ -221,7 +223,8 @@ simtime_t HomeGateway::authCostUs(AuthPkt* pkt) {
   auto itp = pending_.find(pkt->sessionId);
   if (itp == pending_.end()) return us(t);
   if (simTime() - itp->second.createdAt > challengeLifetime_) return us(t);
-  if (pkt->nonceGw != itp->second.nonceGw) return us(t);
+  if (pkt->nonceGw != itp->second.nonceGw || pkt->nonceDev.empty() ||
+      pkt->ephemeralPublicKey.empty() || itp->second.ephemeralPublicKey.empty()) return us(t);
   std::string pseudo = pkt->cachedCred ? pseudoByTag(pkt->cacheTag) : pkt->pseudonym;
   if (!pseudo.empty() && revokedPseudonyms_.count(pseudo)) return us(t);
   if (!pkt->cachedCred && pkt->expiry <= simTime()) return us(t);
@@ -259,6 +262,8 @@ Result HomeGateway::decideAuth(AuthPkt* pkt, bool& cacheHit, std::string& pseudo
     return R_REPLAY;
   }
   if (pkt->nonceGw != itp->second.nonceGw) return R_REPLAY;
+  if (pkt->nonceDev.empty() || pkt->ephemeralPublicKey.empty() ||
+      itp->second.ephemeralPublicKey.empty()) return R_BAD_SIG;
   std::string pseudo = pkt->cachedCred ? pseudoByTag(pkt->cacheTag) : pkt->pseudonym;
   if (!pseudo.empty() && revokedPseudonyms_.count(pseudo)) return R_REVOKED;
   if (!pkt->cachedCred && pkt->expiry <= simTime()) return R_EXPIRED;
@@ -292,6 +297,9 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
   if (!pseudo.empty()) usedPseudonyms_.insert(pseudo);
 
   long tag = pkt->cachedCred ? pkt->cacheTag : 0;
+  const std::string binding = makeTranscriptBinding(pkt->sessionId, pkt->nonceGw,
+      pkt->nonceDev, itp->second.ephemeralPublicKey, pkt->ephemeralPublicKey,
+      pseudo, pkt->credentialSerial, tag);
   if (!pkt->cachedCred && cacheEnabled_ && policy_ == "shortLived") {
     tag = nextTag_++;
     cacheByTag_[tag] = CacheEntry();
@@ -301,6 +309,7 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
   ActiveSession sess;
   sess.sessionId = pkt->sessionId;
   sess.pseudonym = pseudo;
+  sess.transcriptBinding = binding;
   sess.cacheTag = tag;
   active_[deviceModule] = sess;
   ++sessionsAccepted_;
@@ -311,6 +320,7 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
   m3->destModule = deviceModule;
   m3->originModule = getId();
   m3->sessionId = pkt->sessionId;
+  m3->transcriptBinding = binding;
   m3->cacheTag = tag;
   m3->sigValid = true;
   m3->setByteLength(m3Bytes(rsaBits_, tag != 0));
@@ -321,6 +331,8 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
   m4->destModule = deviceModule;
   m4->originModule = getId();
   m4->sessionId = pkt->sessionId;
+  m4->transcriptBinding = binding;
+  m4->aadBound = true;
   m4->tagValid = true;
   m4->setByteLength(m4Bytes());
   transmit(m4);
@@ -331,8 +343,9 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
 Result HomeGateway::doData(AuthPkt* pkt) {
   auto it = active_.find(pkt->originModule);
   if (it == active_.end()) return R_NO_SESSION;
-  if (it->second.sessionId != pkt->sessionId) return R_BAD_SESSION;
-  if (!pkt->tagValid) return R_BAD_TAG;
+  if (it->second.sessionId != pkt->sessionId ||
+      it->second.transcriptBinding != pkt->transcriptBinding) return R_BAD_SESSION;
+  if (!pkt->aadBound || !pkt->tagValid) return R_BAD_TAG;
   ++dataAccepted_;
   if (!pkt->plausible) {
     ++misbehaviourReports_;
@@ -350,6 +363,7 @@ void HomeGateway::doChallenge(AuthPkt* pkt) {
   Pending p;
   p.deviceModule = pkt->originModule;
   p.nonceGw = nonce;
+  p.ephemeralPublicKey = random128Hex(this); // Q_G for this session
   p.createdAt = simTime();
   pending_[sid] = p;
   ++challenges_;
@@ -359,6 +373,7 @@ void HomeGateway::doChallenge(AuthPkt* pkt) {
   m1->originModule = getId();
   m1->sessionId = sid;
   m1->nonceGw = nonce;
+  m1->ephemeralPublicKey = p.ephemeralPublicKey;
   m1->sigValid = true;
   m1->setByteLength(m1Bytes(rsaBits_));
   transmit(m1);
