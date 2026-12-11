@@ -384,7 +384,7 @@ Both parties obtain the same shared secret.
 They derive the session key\:
 
 \[
-K_S = HKDF\text{-}SHA256(Z,SID)
+K_S = HKDF\text{-}SHA256(Z, salt=SID, info=TH \parallel \text{SecureHome-IoT-v1})
 \]
 
 The gateway and device independently compute the session transcript digest\:
