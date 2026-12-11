@@ -452,6 +452,8 @@ If the authentication tag is invalid, the message is rejected.
 
 A unique nonce/IV must be used for every encryption under the same AES-GCM key. Reusing an IV with the same key can seriously compromise security.
 
+For message-level non-repudiation, each telemetry record also carries an RSA-PSS signature over the canonical tuple `SID || TH || SequenceNumber || Ciphertext || GCMTag`. The gateway verifies this signature after the cheap session, sequence and AEAD checks. Sequence numbers increase monotonically within a session; duplicates or stale values are rejected. This provides an individually attributable signed record, assuming the device private key remains under the device owner's control.
+
 ### 5.5 Identity Tracing Phase
 
 If a device is suspected of malicious activity, an authorized administrator can request identity tracing.
@@ -704,7 +706,7 @@ Cryptography does not by itself prevent radio jamming or packet-flooding. The ga
 
 ### 7.10 Non-Repudiation
 
-RSA-PSS signatures provide evidence that M1, M2, and M3 were signed using the corresponding private keys, provided key ownership is reliably certified and signing keys are protected. This supports attribution of the authentication exchange. AES-GCM telemetry is authenticated to parties sharing the session key, but does not independently provide non-repudiation. For commands, approvals, or other transactions that require individual non-repudiation, the sender must additionally sign the canonical transaction record and retain an auditable signed receipt.
+RSA-PSS signatures provide evidence that M1, M2, and M3 were signed using the corresponding private keys. Each telemetry DATA record is also individually signed by the device over its session identifier, transcript digest, monotonic sequence number, ciphertext and GCM tag. The gateway verifies the signature and rejects duplicate sequence numbers. This gives the receiver a verifiable signed record rather than relying on the shared AES session key alone. Commands and approvals should use the same signed-record format and retain an auditable receipt.
 
 A signature alone does not establish legal non-repudiation automatically. Secure key storage, reliable credential issuance, trusted timestamps, audit logs, and key-compromise handling are also required. \[1\]
 
@@ -804,7 +806,7 @@ The baseline per-session count is therefore\:
 - 1 AES-GCM encryption.
 - 1 AES-GCM decryption.
 
-The AES counts above are for the authentication session itself (gateway encrypts M4, device decrypts it). Each subsequent protected data message (§5.4) adds one AES-GCM encryption by the sender and one decryption by the receiver, and is not counted in this per-session baseline.
+The AES counts above are for the authentication session itself (gateway encrypts M4, device decrypts it). Each subsequent protected data message (§5.4) adds one AES-GCM encryption/decryption and one RSA-PSS signature generation/verification. These per-record operations are additional to the handshake baseline and depend on the number of telemetry messages.
 
 **Hash and MAC counts (for completeness, cf. assignment §5.1)\:** SHA-256 message hashing is included in the signature counts above (one hash of the signed message by the signer and one by the verifier for each of M1, M2 and M3: 6 message-hash evaluations per session), plus the HMAC-SHA-256 rounds internal to the 2 HKDF key derivations. Separate per-packet MAC computations\: **0** — the AES-GCM authentication tag fulfils the MAC role for protected data (§6.3), and adding HMAC to the same packets would duplicate it (§5.1).
 
@@ -840,7 +842,7 @@ The calculation uses the following assumptions\:
 | AES-GCM authentication tag | 16 bytes |
 | Confirmation plaintext | 16 bytes |
 
-These are illustrative application-layer sizes. They exclude IP, TCP/UDP, MAC, routing, and other network headers.
+These are illustrative application-layer sizes. They exclude IP, TCP/UDP, MAC, routing, and other network headers. The four-message handshake total below excludes subsequent signed DATA records.
 
 ### 9.1 Message 1: Gateway Challenge
 
@@ -924,6 +926,16 @@ In bits\:
 (Estimated full-presentation total: 2,310 bytes; excludes the initial REQ and lower-layer headers.)
 
 This estimate represents the four application-layer messages for one complete per-session-credential authentication, including the session-binding fields.
+
+### 9.7 Signed DATA Record Cost
+
+A DATA record contains SID (16 B), transcript digest (32 B), sequence number (8 B), a 32-byte telemetry payload, IV (12 B), GCM tag (16 B), and RSA-3072 signature (384 B):
+
+\[
+M_{DATA}=16+32+8+32+12+16+384=500\ bytes
+\]
+
+For a different payload size, add the payload-size difference. Each DATA record requires one RSA-PSS signing operation at the device and one verification at the gateway, in addition to AES-GCM encryption/decryption. This is the explicit non-repudiation overhead; applications with strict energy constraints can sign batches of telemetry records, but batching changes the granularity and latency of non-repudiation.
 
 ### 9.6 Effect of Credential Caching
 
