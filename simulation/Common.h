@@ -96,6 +96,7 @@ class AuthPkt : public cPacket {
   int originModule = -1;  // claimed protocol origin; not trusted for rate limiting
   int radioSourceModule = -1; // set by Medium from the actual transmitting module
   long sessionId = -1;
+  long sequenceNumber = 0; // monotonic per-session DATA sequence
   std::string nonceGw;
   std::string nonceDev;
   std::string ephemeralPublicKey; // Q_G in M1; Q_D in M2
@@ -170,6 +171,9 @@ inline int m2FullBytes(int rsaBits) {
 inline int m2CachedBytes(int rsaBits) { return 4 + 16 + 16 + 65 + sigBytes(rsaBits); }
 inline int m3Bytes(int rsaBits, bool withTag) { return 16 + 32 + sigBytes(rsaBits) + (withTag ? 4 : 0); }
 inline int m4Bytes() { return 16 + 32 + 16 + 12 + 16; }  // SID + transcript hash + ciphertext + IV + tag
+inline int dataBytes(int rsaBits, int payloadBytes) {
+  return 16 + 32 + 8 + payloadBytes + 12 + 16 + sigBytes(rsaBits);
+} // SID + transcript + sequence + ciphertext + IV + tag + RSA-PSS signature
 
 // ---- ASSUMED desktop CPU timings (microseconds) ----------------------------
 // NOT measurements. Order-of-magnitude OpenSSL-class values, to be replaced
