@@ -114,7 +114,7 @@ script inside the OMNeT++ MinGW/MSYS2 shell:
 
 `run_all.sh` targets are `build|demo|attacks|rogue|scale|rsa|slow|all`. Run
 `./run_all.sh rogue` to build and execute the isolated rogue-gateway test. The
-`DoS` config is available in the OMNeT++ IDE configuration selector.
+Run the flood/rate-limit experiment with `./run_all.sh dos` (Windows: `.\run_all.ps1 dos`); `all` also includes DoS and RogueGateway.
 Raw results land in `results/`; the analyser writes
 [`../results/simulation/summary.md`](../results/simulation/summary.md)
 and PNG charts next to it.
@@ -132,7 +132,7 @@ and PNG charts next to it.
 | `RsaCompare` | RSA-2048 vs RSA-3072 | 20 devices, both key sizes, 2 reps |
 | `SlowDevices` | What-if: constrained CPUs | `Scale` grid with device `cpuSlowdown = 30` (assumption) |
 
-The gateway checks that every DATA packet's SID and transcript binding match the active session, and that SID/transcript are covered by the AES-GCM AAD. A packet from an older or different session is counted as `badSession` and rejected. Revocation processing removes matching active sessions as well as cached credentials. The device records `rogueGatewayRejects`; the rogue-gateway
+The gateway checks that every DATA packet's SID and transcript binding match the active session, and that SID/transcript are covered by the AES-GCM AAD. A packet from an older or different session is counted as `badSession` and rejected. Revocation processing removes matching active sessions as well as cached credentials. Active sessions also expire after `sessionLifetime` (default 12 s); keep this aligned with `IoTDevice.sessionDuration`. Rate limiting uses the actual radio sender recorded by `Medium`, not the packet's claimed `originModule`. The device records `rogueGatewayRejects`; the rogue-gateway
 attacker records `rogueGatewayChallengesSent`.
 
 Metrics: authentication delay (`IoTDevice.authDelay`),
