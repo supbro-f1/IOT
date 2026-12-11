@@ -33,7 +33,9 @@ TrustedAuthority::Credential TrustedAuthority::issue(int moduleId) {
     EV_INFO << "TA: credential refused, device " << c.realId << " is revoked\n";
     return c;
   }
-  c.pseudonym = random128Hex(this);
+  do {
+    c.pseudonym = random128Hex(this);
+  } while (byPseudonym_.count(c.pseudonym) != 0);  // never reuse a pseudonym
   c.serial = nextSerial_++;
   c.expiry = simTime() + validity_;
   c.ok = true;
