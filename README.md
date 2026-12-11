@@ -1,6 +1,5 @@
 # Project Report: Privacy-Preserving and Traceable Authentication for Smart Home IoT Using a Hybrid Cryptographic System
 
-This report is structured around your professor’s assignment: a real-world authentication scheme, all eight security and privacy requirements, informal security analysis, computational and communication cost calculations, and scientific references.  
 
 **Important design choice\:** This proposal uses one integrated *hybrid cryptographic system*—RSA-PSS signatures, ECDH (ECC) session-key agreement, AES-128-GCM and SHA-256/HKDF working together — HMAC-SHA-256 is used only inside HKDF, not as a separate per-packet MAC (§5.1). They are not separate projects: each algorithm has a defined role in the same authentication and secure-communication protocol.
 
