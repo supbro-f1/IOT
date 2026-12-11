@@ -50,6 +50,7 @@ class HomeGateway : public cSimpleModule, public RadioNode {
     long sessionId = -1;
     std::string pseudonym;
     std::string transcriptBinding;
+    simtime_t expiresAt = SIMTIME_ZERO;
     long cacheTag = 0;
   };
   struct CacheEntry {
@@ -79,7 +80,7 @@ class HomeGateway : public cSimpleModule, public RadioNode {
   double slowdown_ = 1;
   bool cacheEnabled_ = true;
   std::string policy_ = "perSession";
-  simtime_t challengeLifetime_, revocationInterval_, challengeMinInterval_;
+  simtime_t challengeLifetime_, revocationInterval_, challengeMinInterval_, sessionLifetime_;
   std::map<int, simtime_t> lastChallengeAt_;
   long rateLimitedRequests_ = 0;
   long plausibleMax_ = 100;
@@ -127,6 +128,7 @@ void HomeGateway::initialize(int stage) {
     challengeLifetime_ = par("challengeLifetime");
     revocationInterval_ = par("revocationInterval");
     challengeMinInterval_ = par("challengeMinInterval");
+    sessionLifetime_ = par("sessionLifetime");
     plausibleMax_ = (long)par("plausibleMax").doubleValue();
     procDelaySignal_ = registerSignal("procDelay");
     queueSignal_ = registerSignal("queueLength");
@@ -172,14 +174,15 @@ void HomeGateway::handleMessage(cMessage* msg) {
   if (pkt->destModule != -1 && pkt->destModule != getId()) { delete pkt; return; }
   switch (pkt->kind) {
     case MK_REQ: {
-      auto it = lastChallengeAt_.find(pkt->originModule);
+      const int sourceId = pkt->radioSourceModule >= 0 ? pkt->radioSourceModule : pkt->originModule;
+      auto it = lastChallengeAt_.find(sourceId);
       if (it != lastChallengeAt_.end() &&
           simTime() - it->second < challengeMinInterval_) {
         ++rateLimitedRequests_;
         delete pkt;
         return;
       }
-      lastChallengeAt_[pkt->originModule] = simTime();
+      lastChallengeAt_[sourceId] = simTime();
       enqueue(JOB_CHALLENGE, pkt);
       break;
     }
@@ -325,6 +328,7 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
   sess.sessionId = pkt->sessionId;
   sess.pseudonym = pseudo;
   sess.transcriptBinding = binding;
+  sess.expiresAt = simTime() + sessionLifetime_;
   sess.cacheTag = tag;
   active_[deviceModule] = sess;
   ++sessionsAccepted_;
@@ -358,6 +362,7 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
 Result HomeGateway::doData(AuthPkt* pkt) {
   auto it = active_.find(pkt->originModule);
   if (it == active_.end()) return R_NO_SESSION;
+  if (it->second.expiresAt <= simTime()) { active_.erase(it); return R_NO_SESSION; }
   if (it->second.sessionId != pkt->sessionId ||
       it->second.transcriptBinding != pkt->transcriptBinding) return R_BAD_SESSION;
   if (!pkt->aadBound || !pkt->tagValid) return R_BAD_TAG;
