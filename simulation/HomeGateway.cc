@@ -43,11 +43,15 @@ class HomeGateway : public cSimpleModule, public RadioNode {
   struct Pending {
     int deviceModule = -1;
     std::string nonceGw;
+    std::string ephemeralPublicKey;
     simtime_t createdAt = SIMTIME_ZERO;
   };
   struct ActiveSession {
     long sessionId = -1;
     std::string pseudonym;
+    std::string transcriptBinding;
+    simtime_t expiresAt = SIMTIME_ZERO;
+    long lastDataSequence = 0;
     long cacheTag = 0;
   };
   struct CacheEntry {
@@ -77,7 +81,9 @@ class HomeGateway : public cSimpleModule, public RadioNode {
   double slowdown_ = 1;
   bool cacheEnabled_ = true;
   std::string policy_ = "perSession";
-  simtime_t challengeLifetime_, revocationInterval_;
+  simtime_t challengeLifetime_, revocationInterval_, challengeMinInterval_, sessionLifetime_;
+  std::map<int, simtime_t> lastChallengeAt_;
+  long rateLimitedRequests_ = 0;
   long plausibleMax_ = 100;
 
   std::deque<Job*> queue_;
@@ -122,6 +128,8 @@ void HomeGateway::initialize(int stage) {
     policy_ = par("credentialPolicy").stdstringValue();
     challengeLifetime_ = par("challengeLifetime");
     revocationInterval_ = par("revocationInterval");
+    challengeMinInterval_ = par("challengeMinInterval");
+    sessionLifetime_ = par("sessionLifetime");
     plausibleMax_ = (long)par("plausibleMax").doubleValue();
     procDelaySignal_ = registerSignal("procDelay");
     queueSignal_ = registerSignal("queueLength");
@@ -166,7 +174,19 @@ void HomeGateway::handleMessage(cMessage* msg) {
   auto* pkt = check_and_cast<AuthPkt*>(msg);
   if (pkt->destModule != -1 && pkt->destModule != getId()) { delete pkt; return; }
   switch (pkt->kind) {
-    case MK_REQ: enqueue(JOB_CHALLENGE, pkt); break;
+    case MK_REQ: {
+      const int sourceId = pkt->radioSourceModule >= 0 ? pkt->radioSourceModule : pkt->originModule;
+      auto it = lastChallengeAt_.find(sourceId);
+      if (it != lastChallengeAt_.end() &&
+          simTime() - it->second < challengeMinInterval_) {
+        ++rateLimitedRequests_;
+        delete pkt;
+        return;
+      }
+      lastChallengeAt_[sourceId] = simTime();
+      enqueue(JOB_CHALLENGE, pkt);
+      break;
+    }
     case MK_M2: enqueue(JOB_AUTH, pkt); break;
     case MK_DATA: enqueue(JOB_DATA, pkt); break;
     default: delete pkt; break;
@@ -221,7 +241,8 @@ simtime_t HomeGateway::authCostUs(AuthPkt* pkt) {
   auto itp = pending_.find(pkt->sessionId);
   if (itp == pending_.end()) return us(t);
   if (simTime() - itp->second.createdAt > challengeLifetime_) return us(t);
-  if (pkt->nonceGw != itp->second.nonceGw) return us(t);
+  if (pkt->nonceGw != itp->second.nonceGw || pkt->nonceDev.empty() ||
+      pkt->ephemeralPublicKey.empty() || itp->second.ephemeralPublicKey.empty()) return us(t);
   std::string pseudo = pkt->cachedCred ? pseudoByTag(pkt->cacheTag) : pkt->pseudonym;
   if (!pseudo.empty() && revokedPseudonyms_.count(pseudo)) return us(t);
   if (!pkt->cachedCred && pkt->expiry <= simTime()) return us(t);
@@ -243,8 +264,11 @@ simtime_t HomeGateway::dataCostUs(AuthPkt* pkt) {
   auto us = [&](double v) { return SimTime(v * 1e-6 * slowdown_); };
   double t = cheapUs();
   auto it = active_.find(pkt->originModule);
-  if (it != active_.end() && it->second.sessionId == pkt->sessionId)
+  if (it != active_.end() && it->second.sessionId == pkt->sessionId &&
+      pkt->sequenceNumber > it->second.lastDataSequence) {
     t += aesUs();
+    if (pkt->tagValid && pkt->aadBound) t += rsaVerifyUs(rsaBits_);
+  }
   return us(t);
 }
 
@@ -259,6 +283,8 @@ Result HomeGateway::decideAuth(AuthPkt* pkt, bool& cacheHit, std::string& pseudo
     return R_REPLAY;
   }
   if (pkt->nonceGw != itp->second.nonceGw) return R_REPLAY;
+  if (pkt->nonceDev.empty() || pkt->ephemeralPublicKey.empty() ||
+      itp->second.ephemeralPublicKey.empty()) return R_BAD_SIG;
   std::string pseudo = pkt->cachedCred ? pseudoByTag(pkt->cacheTag) : pkt->pseudonym;
   if (!pseudo.empty() && revokedPseudonyms_.count(pseudo)) return R_REVOKED;
   if (!pkt->cachedCred && pkt->expiry <= simTime()) return R_EXPIRED;
@@ -288,10 +314,14 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
 
   auto itp = pending_.find(pkt->sessionId);
   int deviceModule = itp->second.deviceModule;
+  const std::string qGw = itp->second.ephemeralPublicKey;
   pending_.erase(itp);
   if (!pseudo.empty()) usedPseudonyms_.insert(pseudo);
 
   long tag = pkt->cachedCred ? pkt->cacheTag : 0;
+  const std::string binding = makeTranscriptBinding(pkt->sessionId, pkt->nonceGw,
+      pkt->nonceDev, qGw, pkt->ephemeralPublicKey,
+      pseudo, pkt->credentialSerial, tag);
   if (!pkt->cachedCred && cacheEnabled_ && policy_ == "shortLived") {
     tag = nextTag_++;
     cacheByTag_[tag] = CacheEntry();
@@ -301,6 +331,8 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
   ActiveSession sess;
   sess.sessionId = pkt->sessionId;
   sess.pseudonym = pseudo;
+  sess.transcriptBinding = binding;
+  sess.expiresAt = simTime() + sessionLifetime_;
   sess.cacheTag = tag;
   active_[deviceModule] = sess;
   ++sessionsAccepted_;
@@ -311,6 +343,7 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
   m3->destModule = deviceModule;
   m3->originModule = getId();
   m3->sessionId = pkt->sessionId;
+  m3->transcriptBinding = binding;
   m3->cacheTag = tag;
   m3->sigValid = true;
   m3->setByteLength(m3Bytes(rsaBits_, tag != 0));
@@ -321,6 +354,8 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
   m4->destModule = deviceModule;
   m4->originModule = getId();
   m4->sessionId = pkt->sessionId;
+  m4->transcriptBinding = binding;
+  m4->aadBound = true;
   m4->tagValid = true;
   m4->setByteLength(m4Bytes());
   transmit(m4);
@@ -331,8 +366,13 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
 Result HomeGateway::doData(AuthPkt* pkt) {
   auto it = active_.find(pkt->originModule);
   if (it == active_.end()) return R_NO_SESSION;
-  if (it->second.sessionId != pkt->sessionId) return R_BAD_SESSION;
-  if (!pkt->tagValid) return R_BAD_TAG;
+  if (it->second.expiresAt <= simTime()) { active_.erase(it); return R_NO_SESSION; }
+  if (it->second.sessionId != pkt->sessionId ||
+      it->second.transcriptBinding != pkt->transcriptBinding) return R_BAD_SESSION;
+  if (pkt->sequenceNumber <= it->second.lastDataSequence) return R_REPLAY;
+  if (!pkt->aadBound || !pkt->tagValid) return R_BAD_TAG;
+  if (!pkt->sigValid) return R_BAD_SIG;
+  it->second.lastDataSequence = pkt->sequenceNumber;
   ++dataAccepted_;
   if (!pkt->plausible) {
     ++misbehaviourReports_;
@@ -350,6 +390,7 @@ void HomeGateway::doChallenge(AuthPkt* pkt) {
   Pending p;
   p.deviceModule = pkt->originModule;
   p.nonceGw = nonce;
+  p.ephemeralPublicKey = random128Hex(this); // Q_G for this session
   p.createdAt = simTime();
   pending_[sid] = p;
   ++challenges_;
@@ -359,6 +400,7 @@ void HomeGateway::doChallenge(AuthPkt* pkt) {
   m1->originModule = getId();
   m1->sessionId = sid;
   m1->nonceGw = nonce;
+  m1->ephemeralPublicKey = p.ephemeralPublicKey;
   m1->sigValid = true;
   m1->setByteLength(m1Bytes(rsaBits_));
   transmit(m1);
@@ -401,6 +443,7 @@ void HomeGateway::finish() {
   recordScalar("misbehaviourReports", misbehaviourReports_);
   recordScalar("revocationNotices", revocationNotices_);
   recordScalar("revocationBroadcasts", revocationBroadcasts_);
+  recordScalar("rateLimitedRequests", rateLimitedRequests_);
   double t = simTime().dbl();
   recordScalar("cpuUtilization", t > 0 ? busyTime_ / t : 0);
 }

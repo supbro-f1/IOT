@@ -93,10 +93,14 @@ class AuthPkt : public cPacket {
   int kind = MK_REQ;
   int truth = T_HONEST;
   int destModule = -1;    // modelled link-layer addressing (broadcast medium)
-  int originModule = -1;  // statistics / routing only, never a crypto input
+  int originModule = -1;  // claimed protocol origin; not trusted for rate limiting
+  int radioSourceModule = -1; // set by Medium from the actual transmitting module
   long sessionId = -1;
+  long sequenceNumber = 0; // monotonic per-session DATA sequence
   std::string nonceGw;
   std::string nonceDev;
+  std::string ephemeralPublicKey; // Q_G in M1; Q_D in M2
+  std::string transcriptBinding;  // model token for the SHA-256 transcript hash
   std::string pseudonym;  // 128-bit random value; full mode only
   long cacheTag = 0;      // cached mode only (4 B on the wire, see below)
   long credentialSerial = 0;
@@ -105,6 +109,7 @@ class AuthPkt : public cPacket {
   bool sigValid = true;   // RSA-PSS verification outcome (modelled)
   bool credValid = true;  // TA credential verification outcome (modelled)
   bool tagValid = true;   // AES-GCM tag outcome (modelled)
+  bool aadBound = true;   // SID + transcript hash are authenticated as AEAD AAD
   bool plausible = true;  // external plausibility of sensor data (not crypto)
   int tagValue = 0;       // sensor reading carried by MK_DATA
 
@@ -112,6 +117,23 @@ class AuthPkt : public cPacket {
   AuthPkt(const AuthPkt&) = default;
   AuthPkt* dup() const override { return new AuthPkt(*this); }
 };
+
+// Deterministic transcript token used only by this discrete-event model.
+// A real implementation must use SHA-256 over the canonical, length-prefixed
+// transcript and include the digest in RSA-PSS signed data / AES-GCM AAD.
+inline std::string makeTranscriptBinding(long sid, const std::string& nonceGw,
+                                         const std::string& nonceDev,
+                                         const std::string& qGw,
+                                         const std::string& qDev,
+                                         const std::string& pseudonym,
+                                         long serial, long cacheTag) {
+  std::ostringstream out;
+  out << sid << ':' << nonceGw << ':' << nonceDev << ':' << qGw << ':'
+      << qDev << ':';
+  if (cacheTag != 0) out << "cache:" << cacheTag;
+  else out << pseudonym << ':' << serial;
+  return out.str();
+}
 
 // Pseudonym revocation list, TA -> gateway over the wired backhaul.
 // (Adapted from the CL-CPPA signed CRL; here the gateway is the verifier,
@@ -139,15 +161,19 @@ inline int pubBytes(int rsaBits) { return rsaBits / 8; }
 inline int m1Bytes(int rsaBits) { return 16 + 65 + 16 + sigBytes(rsaBits); }
 inline int m2FullBytes(int rsaBits) {
   int cred = 16 + pubBytes(rsaBits) + 8 + 16;  // pseudonym+PK+expiry+serial
-  return cred + sigBytes(rsaBits) + 16 + 65 + sigBytes(rsaBits);
+  // TA signature + N_G + SID + N_D + Q_D + device signature.
+  return cred + sigBytes(rsaBits) + 16 + 16 + 16 + 65 + sigBytes(rsaBits);
 }
 // Cached mode: credential + TA signature are replaced by a 4-byte cache tag
 // (the same idea as CL-CPPA cached beacons). This corrects README 9.6:
 // the pseudonym reference cannot simply be dropped, or the gateway could
 // not find the cache entry; a tag is the cheap way to keep it.
-inline int m2CachedBytes(int rsaBits) { return 4 + 16 + 65 + sigBytes(rsaBits); }
-inline int m3Bytes(int rsaBits, bool withTag) { return 16 + sigBytes(rsaBits) + (withTag ? 4 : 0); }
-inline int m4Bytes() { return 16 + 12 + 16; }  // ciphertext + IV + tag
+inline int m2CachedBytes(int rsaBits) { return 4 + 16 + 16 + 65 + sigBytes(rsaBits); }
+inline int m3Bytes(int rsaBits, bool withTag) { return 16 + 32 + sigBytes(rsaBits) + (withTag ? 4 : 0); }
+inline int m4Bytes() { return 16 + 32 + 16 + 12 + 16; }  // SID + transcript hash + ciphertext + IV + tag
+inline int dataBytes(int rsaBits, int payloadBytes) {
+  return 16 + 32 + 8 + payloadBytes + 12 + 16 + sigBytes(rsaBits);
+} // SID + transcript + sequence + ciphertext + IV + tag + RSA-PSS signature
 
 // ---- ASSUMED desktop CPU timings (microseconds) ----------------------------
 // NOT measurements. Order-of-magnitude OpenSSL-class values, to be replaced

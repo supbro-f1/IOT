@@ -338,19 +338,22 @@ P_D \parallel N_G \parallel N_D
 \parallel Q_D \parallel SID
 \]
 
-The device signs the message\:
+The device signs a canonical, length-prefixed transcript containing the credential reference, both nonces, both ephemeral ECDH public keys, and the session identifier\:
 
 \[
-\sigma_D =
-Sign_{SK_D}(H(X_D))
+T = CredRef \parallel N_G \parallel N_D \parallel Q_G \parallel Q_D \parallel SID
+\]
+\[
+\sigma_D = Sign_{SK_D}(SHA256(T))
 \]
 
 The device sends\:
 
 \[
-M_2 =
-\{Cred_D,\sigma_{TA},N_D,Q_D,\sigma_D\}
+M_2 = \{Cred_D,\sigma_{TA},N_G,SID,N_D,Q_D,\sigma_D\}
 \]
+
+In cached mode, `Cred_D, sigma_TA` are replaced by the gateway-issued cache tag. The cache tag identifies the previously validated credential; it does not replace the session nonce, SID, ephemeral key, or device signature.
 
 The gateway performs the following checks, ordered cheapest first so bogus, replayed or revoked attempts are rejected before any RSA verification\:
 
@@ -381,28 +384,28 @@ Both parties obtain the same shared secret.
 They derive the session key\:
 
 \[
-K_S = HKDF\text{-}SHA256(Z,SID)
+K_S = HKDF\text{-}SHA256(Z, salt=SID, info=TH \parallel \text{SecureHome-IoT-v1})
 \]
 
-The gateway creates a confirmation message\:
+The gateway and device independently compute the session transcript digest\:
 
 \[
-X_G = N_D \parallel N_G \parallel SID
+TH = SHA256(Canonical(T))
 \]
 
-It signs the confirmation\:
+The gateway signs the session identifier and transcript digest\:
 
 \[
-\sigma_{G2} = Sign_{SK_G}(H(X_G))
+\sigma_{G2} = Sign_{SK_G}(SHA256(SID \parallel TH))
 \]
 
 The gateway sends\:
 
 \[
-M_3 = \{SID,\sigma_{G2}\}
+M_3 = \{SID,TH,\sigma_{G2},[CacheTag]\}
 \]
 
-The device verifies the gateway signature. It also confirms that the received session identifier matches the current session.
+The device verifies the signature, SID, and exact transcript digest against its pending session. A valid signature from another session therefore cannot be substituted into this session.
 
 #### Message 4: Secure session confirmation
 
@@ -421,11 +424,11 @@ Where\:
 - \(K_S\) is the session key.
 - \(IV\) is a unique initialization vector.
 - \(Plaintext\) is the confirmation message.
-- \(AAD\) is authenticated additional data.
+- \(AAD = SID \parallel TH \parallel Direction \parallel ProtocolVersion\).
 - \(C\) is the ciphertext.
 - \(T\) is the authentication tag.
 
-The receiver verifies the authentication tag and decrypts the message.
+The SID and transcript digest are included as AAD, so the tag authenticates the confirmation's session context even though those fields are not encrypted. The receiver checks SID, TH, direction, and the GCM tag before accepting the session. Every protected DATA packet uses the same session binding in its AAD and is rejected if its SID or transcript digest does not match the active session.
 
 If verification succeeds, the secure session is established.
 
@@ -448,6 +451,8 @@ M = AES\text{-}GCM_{Dec}(K_S,IV,C,T,AAD)
 If the authentication tag is invalid, the message is rejected.
 
 A unique nonce/IV must be used for every encryption under the same AES-GCM key. Reusing an IV with the same key can seriously compromise security.
+
+For message-level non-repudiation, each telemetry record also carries an RSA-PSS signature over the canonical tuple `SID || TH || SequenceNumber || Ciphertext || GCMTag`. The gateway verifies this signature after the cheap session, sequence and AEAD checks. Sequence numbers increase monotonically within a session; duplicates or stale values are rejected. This provides an individually attributable signed record, assuming the device private key remains under the device owner's control.
 
 ### 5.5 Identity Tracing Phase
 
@@ -656,7 +661,7 @@ The gateway checks whether the received nonce corresponds to its current challen
 
 A previously captured message contains an old nonce and session identifier, so it cannot be used to complete a new session.
 
-The gateway also records recently accepted session identifiers and used credentials according to the credential policy.
+The gateway also records recently accepted session identifiers and used credentials according to the credential policy. For DATA, a monotonically increasing per-session sequence number prevents replay of a previously accepted signed telemetry record.
 
 ### 7.5 Resistance to Impersonation Attacks
 
@@ -691,15 +696,19 @@ An attacker may still correlate sessions using\:
 
 Therefore, the system should use network-level privacy mechanisms where possible, such as MAC-address randomization and traffic-pattern reduction.
 
-### 7.8 Non-Repudiation
+### 7.8 Resistance to Man-in-the-Middle Attacks
 
-RSA-PSS signatures provide evidence that a message was signed using a particular private key.
+The gateway signs M1, including its fresh nonce, SID, and ephemeral ECDH public key. The device signs M2 over the credential reference, both nonces, both ephemeral ECDH public keys, and the same SID. M3 is signed over the SID and the SHA-256 transcript digest. An attacker who substitutes either ECDH public key or changes a nonce/SID causes signature or transcript verification to fail. M4 and subsequent DATA packets authenticate the SID and transcript digest as AES-GCM AAD. This protects the key agreement from unauthenticated key substitution, assuming certificate validation and private-key protection are correct.
 
-This supports non-repudiation when the signing key is securely controlled and the public key is reliably associated with the registered device.
+### 7.9 Resistance to Denial-of-Service Attacks
 
-AES-GCM and HMAC alone do not provide non-repudiation because the communicating parties share the same secret key.
+Cryptography does not by itself prevent radio jamming or packet-flooding. The gateway should apply per-source request rate limits, bounded pending-challenge state, short challenge expiry, cheap validation before RSA work, and queue limits. These controls reduce resource-exhaustion risk but cannot guarantee availability against a sufficiently capable RF jammer or distributed flood. The OMNeT++ model should report dropped/rate-limited requests separately from cryptographic authentication failures.
 
-However, a signature alone does not establish legal non-repudiation automatically. Secure key storage, reliable credential issuance, audit logs, and protection against key compromise are also required. \[1\]
+### 7.10 Non-Repudiation
+
+RSA-PSS signatures provide evidence that M1, M2, and M3 were signed using the corresponding private keys. Each telemetry DATA record is also individually signed by the device over its session identifier, transcript digest, monotonic sequence number, ciphertext and GCM tag. The gateway verifies the signature and rejects duplicate sequence numbers. This gives the receiver a verifiable signed record rather than relying on the shared AES session key alone. Commands and approvals should use the same signed-record format and retain an auditable receipt.
+
+A signature alone does not establish legal non-repudiation automatically. Secure key storage, reliable credential issuance, trusted timestamps, audit logs, and key-compromise handling are also required. \[1\]
 
 ### 7.9 Remaining Limitations
 
@@ -797,7 +806,7 @@ The baseline per-session count is therefore\:
 - 1 AES-GCM encryption.
 - 1 AES-GCM decryption.
 
-The AES counts above are for the authentication session itself (gateway encrypts M4, device decrypts it). Each subsequent protected data message (§5.4) adds one AES-GCM encryption by the sender and one decryption by the receiver, and is not counted in this per-session baseline.
+The AES counts above are for the authentication session itself (gateway encrypts M4, device decrypts it). Each subsequent protected data message (§5.4) adds one AES-GCM encryption/decryption and one RSA-PSS signature generation/verification. These per-record operations are additional to the handshake baseline and depend on the number of telemetry messages.
 
 **Hash and MAC counts (for completeness, cf. assignment §5.1)\:** SHA-256 message hashing is included in the signature counts above (one hash of the signed message by the signer and one by the verifier for each of M1, M2 and M3: 6 message-hash evaluations per session), plus the HMAC-SHA-256 rounds internal to the 2 HKDF key derivations. Separate per-packet MAC computations\: **0** — the AES-GCM authentication tag fulfils the MAC role for protected data (§6.3), and adding HMAC to the same packets would duplicate it (§5.1).
 
@@ -833,7 +842,7 @@ The calculation uses the following assumptions\:
 | AES-GCM authentication tag | 16 bytes |
 | Confirmation plaintext | 16 bytes |
 
-These are illustrative application-layer sizes. They exclude IP, TCP/UDP, MAC, routing, and other network headers.
+These are illustrative application-layer sizes. They exclude IP, TCP/UDP, MAC, routing, and other network headers. The four-message handshake total below excludes subsequent signed DATA records.
 
 ### 9.1 Message 1: Gateway Challenge
 
@@ -854,61 +863,44 @@ M_1 = 16 + 65 + 16 + 384
 The credential contains\:
 
 \[
-Cred_D = P_D + PK_D + Expiry + Serial
+Cred_D = P_D + PK_D + Expiry + Serial = 16+384+8+16=424\ bytes
 \]
 
+The credential plus TA signature is 808 bytes. M2 additionally carries the gateway nonce (16 B), SID (16 B), device nonce (16 B), device ECDH public key (65 B), and device RSA-PSS signature (384 B)\:
+
 \[
-Cred_D = 16 + 384 + 8 + 16
+M_{2,full}=808+16+16+16+65+384
+\]
+\[
+\boxed{M_{2,full}=1305\ bytes}
 \]
 
-\[
-Cred_D = 424\ bytes
-\]
-
-The Trusted Authority signature adds 384 bytes\:
+In cached mode, the 808-byte credential presentation is replaced by a 4-byte cache tag\:
 
 \[
-Cred_D + \sigma_{TA} = 424 + 384 = 808
-\]
-
-The device authentication message also contains its nonce, ECDH public key, and RSA signature\:
-
-\[
-M_2 = 808 + 16 + 65 + 384
-\]
-
-\[
-\boxed{M_2 = 1273\ bytes}
+M_{2,cached}=4+16+16+16+65+384=501\ bytes
 \]
 
 ### 9.3 Message 3: Gateway Confirmation
 
-\[
-M_3 = SID + \sigma_{G2}
-\]
+M3 contains the SID (16 B), transcript digest (32 B), gateway signature (384 B), and an optional cache tag (4 B)\:
 
 \[
-M_3 = 16 + 384
+M_{3,full}=16+32+384=432\ bytes
 \]
-
 \[
-\boxed{M_3 = 400\ bytes}
+M_{3,cached}=16+32+384+4=436\ bytes
 \]
 
 ### 9.4 Message 4: Secure Confirmation
 
-The confirmation contains\:
-
-- 16 bytes of encrypted confirmation data.
-- 12 bytes of IV.
-- 16 bytes of authentication tag.
+M4 carries SID (16 B) and transcript digest (32 B) as authenticated context, plus 16 B ciphertext, 12 B IV, and 16 B GCM tag\:
 
 \[
-M_4 = 16 + 12 + 16
+M_4=16+32+16+12+16
 \]
-
 \[
-\boxed{M_4 = 44\ bytes}
+\boxed{M_4=92\ bytes}
 \]
 
 ### 9.5 Total Communication Cost
@@ -918,45 +910,45 @@ C_{total} = M_1 + M_2 + M_3 + M_4
 \]
 
 \[
-C_{total} = 481 + 1273 + 400 + 44
+C_{total} = 481 + 1305 + 432 + 92
 \]
 
 \[
-\boxed{C_{total} = 2198\ bytes}
+\boxed{C_{total} = 2310\ bytes}
 \]
 
 In bits\:
 
 \[
-2198 \times 8 = 17584\ bits
+2310 \times 8 = 18480\ bits
 \]
 
-(Estimated total: 2,198 bytes)
+(Estimated full-presentation total: 2,310 bytes; excludes the initial REQ and lower-layer headers.)
 
-This estimate represents the four application-layer messages for one complete session, assuming the device presents a credential containing an RSA-3072 public key and a Trusted Authority signature.
+This estimate represents the four application-layer messages for one complete per-session-credential authentication, including the session-binding fields.
+
+### 9.7 Signed DATA Record Cost
+
+A DATA record contains SID (16 B), transcript digest (32 B), sequence number (8 B), a 32-byte telemetry payload, IV (12 B), GCM tag (16 B), and RSA-3072 signature (384 B):
+
+\[
+M_{DATA}=16+32+8+32+12+16+384=500\ bytes
+\]
+
+For a different payload size, add the payload-size difference. Each DATA record requires one RSA-PSS signing operation at the device and one verification at the gateway, in addition to AES-GCM encryption/decryption. This is the explicit non-repudiation overhead; applications with strict energy constraints can sign batches of telemetry records, but batching changes the granularity and latency of non-repudiation.
 
 ### 9.6 Effect of Credential Caching
 
 If the gateway has already validated a credential and the protocol permits its reuse, the credential and its Trusted Authority signature do not need to be transmitted again. Instead, the device presents a 4-byte cache tag issued by the gateway in the previous session's M3, by which the gateway retrieves the validated credential. Some credential reference must be sent: omitting it altogether would leave the gateway unable to identify the cache entry among multiple devices.
 
-The net reduction is\: 808 bytes of credential and TA signature are replaced by a 4-byte cache tag, saving\:
-
-\[
-808 - 4 = 804\ bytes
-\]
-
-The resulting communication cost is\:
-
-\[
-2198 - 804 = 1394\ bytes
-\]
+The net reduction is 808 bytes of credential and TA signature replaced by a 4-byte cache tag, saving 804 bytes. A cached session therefore costs 1,510 bytes (481 + 501 + 436 + 92), compared with 2,314 bytes for the first full presentation in short-lived mode (481 + 1,305 + 436 + 92). For strict per-session pseudonyms, M3 has no cache tag and the full-session total is 2,310 bytes.
 
 However, this optimization means the same pseudonym and public key may be reused across multiple sessions during the credential's validity period. This weakens unlinkability during that period.
 
 Therefore, the project should compare two modes\:
 
-- **Mode A — Stronger unlinkability\:** New pseudonym and credential for every session; estimated 2,198 bytes.
-- **Mode B — Lower communication cost\:** Reuse a short-lived credential; estimated 1,394 bytes per subsequent session, but sessions using the same credential can be linked.
+- **Mode A — Stronger unlinkability\:** New pseudonym and credential for every session; estimated 2,310 bytes.
+- **Mode B — Lower communication cost\:** The first full presentation is 2,314 bytes (including the cache tag in M3); later cached sessions are estimated at 1,510 bytes, but sessions using the same credential can be linked.
 
 This comparison is part of the proposed contribution: evaluating the trade-off between privacy and communication overhead.
 
@@ -970,11 +962,11 @@ The proposed system combines RSA-PSS digital signatures, ECDH key agreement, AES
 
 The protocol provides mutual authentication, message integrity, confidentiality, replay protection, and support for non-repudiation. Its privacy design reduces identity exposure and attempts to prevent observers from linking separate authentication sessions.
 
-The communication cost was estimated at 2,198 bytes for one complete authentication session under the stated assumptions. The computational analysis identified the RSA, ECDH, HKDF, and AES-GCM operations performed by the participating entities.
+The corrected communication cost is estimated at 2,310 bytes for a full per-session-credential authentication, or 1,510 bytes for a later cached session under the stated assumptions. The computational analysis identified the RSA, ECDH, HKDF, and AES-GCM operations performed by the participating entities.
 
 An OMNeT++ simulation of this protocol was implemented and evaluated (Appendix A; code and full results are in the simulation/ and results/simulation/ directories). Under clearly stated modelled CPU-time assumptions, forged, replayed and modified packets were not accepted, the misbehaving device was traced and revoked, and short-lived credential caching reduced transmitted bytes by about 30% at a small delay saving (Appendix A).
 
-The original contribution of this work is the configurable pseudonym-rotation and gateway credential-caching design (§9.6) together with its quantified privacy/performance trade-off: per-session pseudonyms (Mode A) give stronger unlinkability at a full 2,198-byte session, while short-lived cached credentials (Mode B) reduce later sessions to about 1,394 bytes at the cost of linkability within the credential validity period. Appendix A quantifies this trade-off in simulation.
+The original contribution of this work is the configurable pseudonym-rotation and gateway credential-caching design (§9.6) together with its quantified privacy/performance trade-off: per-session pseudonyms (Mode A) give stronger unlinkability at a full 2,310-byte session, while short-lived cached credentials (Mode B) reduce later sessions to about 1,510 bytes at the cost of linkability within the credential validity period. Appendix A quantifies this trade-off in simulation.
 
 Future improvements may include\:
 
@@ -1013,13 +1005,11 @@ The following references provide standards and related research for the proposed
 
 ## Appendix A\. OMNeT++ Simulation Results (Bonus Evaluation)
 
-An OMNeT++ 6 simulation of the protocol in §5 was implemented (code: simulation/; full tables and charts: results/simulation/summary.md). Its modules are IoTDevice, HomeGateway, TrustedAuthority, Attacker (forger, replayer and modifier roles) and a broadcast Medium. Experiments ran for 60 simulated seconds each: Attacks (20 devices, per-session pseudonyms, all attacks plus one misbehaving device, 3 repetitions), Scale (5–80 devices, perSession vs shortLived), CacheCompare (gateway cache on vs off) and RsaCompare (RSA-2048 vs RSA-3072).
+An OMNeT++ 6 simulation of the protocol in §5 was implemented (code: simulation/; full tables and charts: results/simulation/summary.md). Its modules are IoTDevice, HomeGateway, TrustedAuthority, Attacker (forger, replayer, modifier, rogue-gateway and flooder roles) and a broadcast Medium. Experiments include Attacks, Scale, CacheCompare, RsaCompare, RogueGateway and the new DoS flood/rate-limit scenario. The pre-hardening results under results/simulation/ must be regenerated after these protocol and packet-size changes.
 
-**Modelled assumptions.** Cryptographic operations are modelled as CPU service times (assumed desktop-class timings scaled by a per-module cpuSlowdown: devices 8x, gateway 1x; values in simulation/Common.h), not executed RSA/ECDH/AES code. Accept/reject decisions and byte counts are exact for the modelled protocol; delays are predictions under these stated assumptions and must be replaced by benchmark measurements of a real implementation before being quoted as measurements.
+**Modelled assumptions.** Cryptographic operations are modelled as CPU service times (assumed desktop-class timings scaled by a per-module cpuSlowdown: devices 8x, gateway 1x; values in simulation/Common.h), not executed RSA/ECDH/AES code. Accept/reject decisions and byte counts are modelled for the revised protocol; the checked-in numeric result tables and charts are from the earlier revision and must not be presented as results for this hardened revision until the experiments are rerun. Delays remain predictions under assumed timings, not cryptographic benchmarks.
 
 Key modelled results:
 
-- **Attacks.** Forged packets: 336 received, 0 accepted (318 bad credential, 18 unknown session). Replayed M2 packets: 286 received, all 286 rejected as replay. Modified data packets: 2,973 received, 0 accepted (2,947 AES-GCM tag failures; 26 arrived after their session had closed). Honest packets: 99.28% accepted (13 late data packets counted as noSession). The misbehaving device's implausible data was accepted cryptographically in all 3 runs — by design, since plausibility is an external check — then traced correctly (3/3) and revoked; its 31 later attempts were rejected as revoked and the TA refused 31 further credential issuances.
-- **Scale and caching (RSA-3072, 20 devices).** perSession: 1,608 device bytes/session and 26.11 ms modelled authentication delay. shortLived: 1,118 bytes/session and 25.39 ms, with a 60.0% cache-hit rate and 0.71% gateway CPU. Caching therefore saves mainly communication (and one gateway RSA verification per session); the device's own RSA signing dominates authentication delay, so the delay saving is small. Gateway CPU rose approximately linearly from 0.18% (5 devices) to 2.84% (80 devices) under the stated assumptions, with no saturation observed.
-- **RSA key size (20 devices).** RSA-2048: 10.95 ms and 1,216 bytes/session. RSA-3072: 26.11 ms and 1,608 bytes/session (modelled). The stronger key size thus costs about 2.4x the modelled authentication delay under the stated assumptions.
+- **Re-run required.** Previous scale and RSA-comparison figures were produced before session binding and corrected packet sizes were added. They are not reported as results for this revision; regenerate them with `./run_all.sh all`.
 
