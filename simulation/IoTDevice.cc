@@ -71,7 +71,7 @@ class IoTDevice : public cSimpleModule, public RadioNode {
   simtime_t sessionStart_;
   long sessionId_ = -1;
 
-  long pseudonym_ = -1;
+  std::string pseudonym_;
   long serial_ = 0;
   long cacheTag_ = 0;
   simtime_t credExpiry_ = SIMTIME_ZERO;
@@ -172,7 +172,7 @@ void IoTDevice::startSession() {
   sessionId_ = -1;
   ++authAttempts_;
 
-  bool canReuse = policy_ == "shortLived" && pseudonym_ >= 0 && !revokedAttempt_
+  bool canReuse = policy_ == "shortLived" && !pseudonym_.empty() && !revokedAttempt_
                   && credUsesLeft_ > 0 && credExpiry_ > simTime();
   if (!canReuse) obtainCredential();
   // (reuse is counted once, when the M2 is actually presented)
@@ -326,13 +326,13 @@ void IoTDevice::finishService(Job* job) {
         return;
       }
       sessionId_ = pkt->sessionId;
-      long nonceGw = pkt->nonceGw;
+      std::string nonceGw = pkt->nonceGw;
       delete pkt;
       state_ = ST_WAIT_M3;
 
       bool useCached = policy_ == "shortLived" && cacheTag_ != 0 && !revokedAttempt_
                        && credExpiry_ > simTime();
-      bool reuseFull = !useCached && policy_ == "shortLived" && pseudonym_ >= 0
+      bool reuseFull = !useCached && policy_ == "shortLived" && !pseudonym_.empty()
                        && credUsesLeft_ > 0 && !revokedAttempt_ && credentialsObtained_ > 0
                        && usesOfCurrentCred_ > 0;
       auto* m2 = new AuthPkt("M2");
@@ -341,7 +341,7 @@ void IoTDevice::finishService(Job* job) {
       m2->originModule = getId();
       m2->sessionId = sessionId_;
       m2->nonceGw = nonceGw;
-      m2->nonceDev = intrand(1000000000);
+      m2->nonceDev = random128Hex(this);
       m2->truth = revokedAttempt_ ? T_REVOKED : T_HONEST;
       m2->sigValid = true;
       m2->credValid = !revokedAttempt_;
