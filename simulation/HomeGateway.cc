@@ -242,7 +242,9 @@ simtime_t HomeGateway::authCostUs(AuthPkt* pkt) {
 simtime_t HomeGateway::dataCostUs(AuthPkt* pkt) {
   auto us = [&](double v) { return SimTime(v * 1e-6 * slowdown_); };
   double t = cheapUs();
-  if (active_.count(pkt->originModule)) t += aesUs();
+  auto it = active_.find(pkt->originModule);
+  if (it != active_.end() && it->second.sessionId == pkt->sessionId)
+    t += aesUs();
   return us(t);
 }
 
@@ -329,6 +331,7 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
 Result HomeGateway::doData(AuthPkt* pkt) {
   auto it = active_.find(pkt->originModule);
   if (it == active_.end()) return R_NO_SESSION;
+  if (it->second.sessionId != pkt->sessionId) return R_BAD_SESSION;
   if (!pkt->tagValid) return R_BAD_TAG;
   ++dataAccepted_;
   if (!pkt->plausible) {
