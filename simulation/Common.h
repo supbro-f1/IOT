@@ -93,7 +93,8 @@ class AuthPkt : public cPacket {
   int kind = MK_REQ;
   int truth = T_HONEST;
   int destModule = -1;    // modelled link-layer addressing (broadcast medium)
-  int originModule = -1;  // statistics / routing only, never a crypto input
+  int originModule = -1;  // claimed protocol origin; not trusted for rate limiting
+  int radioSourceModule = -1; // set by Medium from the actual transmitting module
   long sessionId = -1;
   std::string nonceGw;
   std::string nonceDev;
