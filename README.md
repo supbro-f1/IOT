@@ -935,8 +935,8 @@ However, this optimization means the same pseudonym and public key may be reused
 
 Therefore, the project should compare two modes\:
 
-- **Mode A — Stronger unlinkability\:** New pseudonym and credential for every session; estimated 2,198 bytes.
-- **Mode B — Lower communication cost\:** Reuse a short-lived credential; estimated 1,394 bytes per subsequent session, but sessions using the same credential can be linked.
+- **Mode A — Stronger unlinkability\:** New pseudonym and credential for every session; estimated 2,310 bytes.
+- **Mode B — Lower communication cost\:** The first full presentation is 2,314 bytes (including the cache tag in M3); later cached sessions are estimated at 1,510 bytes, but sessions using the same credential can be linked.
 
 This comparison is part of the proposed contribution: evaluating the trade-off between privacy and communication overhead.
 
@@ -950,11 +950,11 @@ The proposed system combines RSA-PSS digital signatures, ECDH key agreement, AES
 
 The protocol provides mutual authentication, message integrity, confidentiality, replay protection, and support for non-repudiation. Its privacy design reduces identity exposure and attempts to prevent observers from linking separate authentication sessions.
 
-The communication cost was estimated at 2,198 bytes for one complete authentication session under the stated assumptions. The computational analysis identified the RSA, ECDH, HKDF, and AES-GCM operations performed by the participating entities.
+The corrected communication cost is estimated at 2,310 bytes for a full per-session-credential authentication, or 1,510 bytes for a later cached session under the stated assumptions. The computational analysis identified the RSA, ECDH, HKDF, and AES-GCM operations performed by the participating entities.
 
 An OMNeT++ simulation of this protocol was implemented and evaluated (Appendix A; code and full results are in the simulation/ and results/simulation/ directories). Under clearly stated modelled CPU-time assumptions, forged, replayed and modified packets were not accepted, the misbehaving device was traced and revoked, and short-lived credential caching reduced transmitted bytes by about 30% at a small delay saving (Appendix A).
 
-The original contribution of this work is the configurable pseudonym-rotation and gateway credential-caching design (§9.6) together with its quantified privacy/performance trade-off: per-session pseudonyms (Mode A) give stronger unlinkability at a full 2,198-byte session, while short-lived cached credentials (Mode B) reduce later sessions to about 1,394 bytes at the cost of linkability within the credential validity period. Appendix A quantifies this trade-off in simulation.
+The original contribution of this work is the configurable pseudonym-rotation and gateway credential-caching design (§9.6) together with its quantified privacy/performance trade-off: per-session pseudonyms (Mode A) give stronger unlinkability at a full 2,310-byte session, while short-lived cached credentials (Mode B) reduce later sessions to about 1,510 bytes at the cost of linkability within the credential validity period. Appendix A quantifies this trade-off in simulation.
 
 Future improvements may include\:
 
@@ -993,13 +993,13 @@ The following references provide standards and related research for the proposed
 
 ## Appendix A\. OMNeT++ Simulation Results (Bonus Evaluation)
 
-An OMNeT++ 6 simulation of the protocol in §5 was implemented (code: simulation/; full tables and charts: results/simulation/summary.md). Its modules are IoTDevice, HomeGateway, TrustedAuthority, Attacker (forger, replayer and modifier roles) and a broadcast Medium. Experiments ran for 60 simulated seconds each: Attacks (20 devices, per-session pseudonyms, all attacks plus one misbehaving device, 3 repetitions), Scale (5–80 devices, perSession vs shortLived), CacheCompare (gateway cache on vs off) and RsaCompare (RSA-2048 vs RSA-3072).
+An OMNeT++ 6 simulation of the protocol in §5 was implemented (code: simulation/; full tables and charts: results/simulation/summary.md). Its modules are IoTDevice, HomeGateway, TrustedAuthority, Attacker (forger, replayer and modifier roles) and a broadcast Medium. Experiments include Attacks, Scale, CacheCompare, RsaCompare, RogueGateway and the new DoS flood/rate-limit scenario. The pre-hardening results under results/simulation/ must be regenerated after these protocol and packet-size changes.
 
-**Modelled assumptions.** Cryptographic operations are modelled as CPU service times (assumed desktop-class timings scaled by a per-module cpuSlowdown: devices 8x, gateway 1x; values in simulation/Common.h), not executed RSA/ECDH/AES code. Accept/reject decisions and byte counts are exact for the modelled protocol; delays are predictions under these stated assumptions and must be replaced by benchmark measurements of a real implementation before being quoted as measurements.
+**Modelled assumptions.** Cryptographic operations are modelled as CPU service times (assumed desktop-class timings scaled by a per-module cpuSlowdown: devices 8x, gateway 1x; values in simulation/Common.h), not executed RSA/ECDH/AES code. Accept/reject decisions and byte counts are modelled for the revised protocol; the checked-in numeric result tables and charts are from the earlier revision and must not be presented as results for this hardened revision until the experiments are rerun. Delays remain predictions under assumed timings, not cryptographic benchmarks.
 
 Key modelled results:
 
-- **Attacks.** Forged packets: 336 received, 0 accepted (318 bad credential, 18 unknown session). Replayed M2 packets: 286 received, all 286 rejected as replay. Modified data packets: 2,973 received, 0 accepted (2,947 AES-GCM tag failures; 26 arrived after their session had closed). Honest packets: 99.28% accepted (13 late data packets counted as noSession). The misbehaving device's implausible data was accepted cryptographically in all 3 runs — by design, since plausibility is an external check — then traced correctly (3/3) and revoked; its 31 later attempts were rejected as revoked and the TA refused 31 further credential issuances.
+- **Re-run required.** The previous attack and scale numbers are intentionally not repeated here because the revised M2/M3/M4/DATA packet formats change communication costs and session acceptance checks. Run `./run_all.sh all` (or `run_all.ps1 all` on Windows) to regenerate results for this commit, including the DoS rate-limit experiment.
 - **Scale and caching (RSA-3072, 20 devices).** perSession: 1,608 device bytes/session and 26.11 ms modelled authentication delay. shortLived: 1,118 bytes/session and 25.39 ms, with a 60.0% cache-hit rate and 0.71% gateway CPU. Caching therefore saves mainly communication (and one gateway RSA verification per session); the device's own RSA signing dominates authentication delay, so the delay saving is small. Gateway CPU rose approximately linearly from 0.18% (5 devices) to 2.84% (80 devices) under the stated assumptions, with no saturation observed.
 - **RSA key size (20 devices).** RSA-2048: 10.95 ms and 1,216 bytes/session. RSA-3072: 26.11 ms and 1,608 bytes/session (modelled). The stronger key size thus costs about 2.4x the modelled authentication delay under the stated assumptions.
 
