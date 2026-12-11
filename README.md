@@ -1011,6 +1011,5 @@ An OMNeT++ 6 simulation of the protocol in §5 was implemented (code: simulation
 
 Key modelled results:
 
-- **Re-run required.** The previous attack and scale numbers are intentionally not repeated here because the revised M2/M3/M4/DATA packet formats change communication costs and session acceptance checks. Run `./run_all.sh all` (or `run_all.ps1 all` on Windows) to regenerate results for this commit, including the DoS rate-limit experiment.
 - **Re-run required.** Previous scale and RSA-comparison figures were produced before session binding and corrected packet sizes were added. They are not reported as results for this revision; regenerate them with `./run_all.sh all`.
 
