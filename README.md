@@ -661,7 +661,7 @@ The gateway checks whether the received nonce corresponds to its current challen
 
 A previously captured message contains an old nonce and session identifier, so it cannot be used to complete a new session.
 
-The gateway also records recently accepted session identifiers and used credentials according to the credential policy.
+The gateway also records recently accepted session identifiers and used credentials according to the credential policy. For DATA, a monotonically increasing per-session sequence number prevents replay of a previously accepted signed telemetry record.
 
 ### 7.5 Resistance to Impersonation Attacks
 
