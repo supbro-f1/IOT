@@ -113,7 +113,8 @@ def focused_attacks(results_dir):
             for module, name, value in scalars:
                 for module_hint, scalar_name in counters:
                     if name == scalar_name and (
-                        (module_hint == "rogueGateway" and ".rogueGateway[" in module) or\n                        (module_hint == "flooder" and ".flooder[" in module) or
+                        (module_hint == "rogueGateway" and ".rogueGateway[" in module) or
+                        (module_hint == "flooder" and ".flooder[" in module) or
                         (module_hint == "device" and ".device[" in module) or
                         (module_hint == "gateway" and module.endswith(".gateway"))
                     ):
