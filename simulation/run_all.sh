@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and run the Smart Home IoT simulation scenarios.
 #
-# Usage:  OMNETPP_ROOT=~/tools/omnetpp-6.5.0 ./run_all.sh [build|attacks|scale|rsa|all|demo]
+# Usage:  OMNETPP_ROOT=~/tools/omnetpp-6.5.0 ./run_all.sh [build|attacks|rogue|scale|rsa|all|demo]
 #   demo     opens the graphical simulator (Qtenv) on the Demo scenario
 # On Windows, use run_all.ps1 instead (OMNeT++ MinGW shell).
 #
@@ -28,6 +28,7 @@ case "${1:-all}" in
   build) build ;;
   demo) build; ./iot_sim -u Qtenv -c Demo omnetpp.ini ;;
   attacks) build; run_config Attacks ;;
+  rogue) build; run_config RogueGateway ;;
   scale) build; run_config Scale; run_config CacheCompare ;;
   rsa) build; run_config RsaCompare ;;
   slow) build; run_config SlowDevices ;;
