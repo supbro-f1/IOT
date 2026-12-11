@@ -1,4 +1,4 @@
-# Project Report: Privacy-Preserving and Traceable Authentication for Smart Home IoT Using a Hybrid Cryptographic System
+# Privacy-Preserving and Traceable Authentication for Smart Home IoT Using a Hybrid Cryptographic System
 
 
 **Important design choice\:** This proposal uses one integrated *hybrid cryptographic system*—RSA-PSS signatures, ECDH (ECC) session-key agreement, AES-128-GCM and SHA-256/HKDF working together — HMAC-SHA-256 is used only inside HKDF, not as a separate per-packet MAC (§5.1). They are not separate projects: each algorithm has a defined role in the same authentication and secure-communication protocol.
@@ -1022,6 +1022,4 @@ Key modelled results:
 - **Attacks.** Forged packets: 336 received, 0 accepted (318 bad credential, 18 unknown session). Replayed M2 packets: 286 received, all 286 rejected as replay. Modified data packets: 2,973 received, 0 accepted (2,947 AES-GCM tag failures; 26 arrived after their session had closed). Honest packets: 99.28% accepted (13 late data packets counted as noSession). The misbehaving device's implausible data was accepted cryptographically in all 3 runs — by design, since plausibility is an external check — then traced correctly (3/3) and revoked; its 31 later attempts were rejected as revoked and the TA refused 31 further credential issuances.
 - **Scale and caching (RSA-3072, 20 devices).** perSession: 1,608 device bytes/session and 26.11 ms modelled authentication delay. shortLived: 1,118 bytes/session and 25.39 ms, with a 60.0% cache-hit rate and 0.71% gateway CPU. Caching therefore saves mainly communication (and one gateway RSA verification per session); the device's own RSA signing dominates authentication delay, so the delay saving is small. Gateway CPU rose approximately linearly from 0.18% (5 devices) to 2.84% (80 devices) under the stated assumptions, with no saturation observed.
 - **RSA key size (20 devices).** RSA-2048: 10.95 ms and 1,216 bytes/session. RSA-3072: 26.11 ms and 1,608 bytes/session (modelled). The stronger key size thus costs about 2.4x the modelled authentication delay under the stated assumptions.
-
-This simulation is a bonus evaluation supporting §§8–9; it is not required by the assignment. Its limitations are those of §7.7 plus the simulation simplifications documented in simulation/README.md (no MAC collisions, no network-layer identifiers, credential issuance and tracing modelled over protected off-radio channels). It can be reproduced with run_all.sh (Linux/MSYS2) or run_all.ps1 (Windows).
 
