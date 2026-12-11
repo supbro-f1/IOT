@@ -50,5 +50,7 @@ TA (sum over runs): credentialsIssued = 309, credentialsRefusedRevoked = 32, rev
 | 3072 | 41.37 | 43.26 | 3757 | 0.83 | 0.90 | 0.738 | 0.0 | 0.00 | 0 |
 
 
-Dedicated RogueGateway and DoS counters are added automatically when their `.sca` result files are present. The currently checked-in aggregate contains Attacks, Scale, CacheCompare and RsaCompare only.\n\nCharts: attacks.png, scale.png, rsacompare.png
+Dedicated RogueGateway and DoS counters are added automatically when their `.sca` result files are present. The currently checked-in aggregate contains Attacks, Scale, CacheCompare and RsaCompare only.
+
+Charts: attacks.png, scale.png, rsacompare.png
 .
