@@ -12,8 +12,12 @@ param(
 $ErrorActionPreference = "Stop"
 $env:MSYS2_NOSTART = "yes"
 
-$msysRoot = ($OmnetRoot -replace '\\', '/')
-$msysPath = $msysRoot -replace '^([A-Za-z]):', { '/' + $_.Groups[1].Value.ToLower() }
+# Convert C:\omnetpp-6.5.0 -> /c/omnetpp-6.5.0 for the MSYS2 bash.
+# (Plain substring logic: -replace scriptblocks behave differently
+# between Windows PowerShell 5.1 and PowerShell 7.)
+$drive = $OmnetRoot.Substring(0, 1).ToLower()
+$rest = $OmnetRoot.Substring(2).Replace('\', '/')
+$msysPath = "/$drive$rest"
 $inner = "export PATH=`$PATH:$msysPath/bin OMNETPP_ROOT=$msysPath; bash run_all.sh $Action"
 
 & "$OmnetRoot\tools\win32.x86_64\msys2_shell.cmd" -clang64 -defterm -no-start -where $PSScriptRoot -c $inner
