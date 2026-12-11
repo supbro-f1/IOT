@@ -964,7 +964,7 @@ The protocol provides mutual authentication, message integrity, confidentiality,
 
 The corrected communication cost is estimated at 2,310 bytes for a full per-session-credential authentication, or 1,510 bytes for a later cached session under the stated assumptions. The computational analysis identified the RSA, ECDH, HKDF, and AES-GCM operations performed by the participating entities.
 
-An OMNeT++ simulation of this protocol was implemented and evaluated (Appendix A; code and full results are in the simulation/ and results/simulation/ directories). Under clearly stated modelled CPU-time assumptions, forged, replayed and modified packets were not accepted, the misbehaving device was traced and revoked, and short-lived credential caching reduced transmitted bytes by about 30% at a small delay saving (Appendix A).
+An OMNeT++ simulation of this protocol was implemented and evaluated (Appendix A; code and full results are in the simulation/ and results/simulation/ directories). Under clearly stated modelled CPU-time assumptions, forged, replayed and modified packets were not accepted, the misbehaving device was traced and revoked, and short-lived credential caching reduced the modelled device-side total bytes per session by approximately 14% in the Scale experiment, with a small delay saving. This total-traffic result is distinct from the approximately 34.6% reduction estimated for the later cached handshake alone (1,510 B versus 2,310 B; Appendix A).
 
 The original contribution of this work is the configurable pseudonym-rotation and gateway credential-caching design (§9.6) together with its quantified privacy/performance trade-off: per-session pseudonyms (Mode A) give stronger unlinkability at a full 2,310-byte session, while short-lived cached credentials (Mode B) reduce later sessions to about 1,510 bytes at the cost of linkability within the credential validity period. Appendix A quantifies this trade-off in simulation.
 
@@ -1003,13 +1003,30 @@ The following references provide standards and related research for the proposed
 
 ---
 
-## Appendix A\. OMNeT++ Simulation Results (Bonus Evaluation)
+## Appendix A. OMNeT++ Simulation Results (Bonus Evaluation)
 
-An OMNeT++ 6 simulation of the protocol in §5 was implemented (code: simulation/; full tables and charts: results/simulation/summary.md). Its modules are IoTDevice, HomeGateway, TrustedAuthority, Attacker (forger, replayer, modifier, rogue-gateway and flooder roles) and a broadcast Medium. Experiments include Attacks, Scale, CacheCompare, RsaCompare, RogueGateway and the new DoS flood/rate-limit scenario. The pre-hardening results under results/simulation/ must be regenerated after these protocol and packet-size changes.
+An OMNeT++ 6 simulation of the protocol in §5 is implemented in `simulation/`; the current aggregate tables and charts are in `results/simulation/summary.md`. The model includes IoTDevice, HomeGateway, TrustedAuthority, Attacker (forger, replayer, modifier, rogue-gateway and flooder roles) and a broadcast Medium. The checked-in results include the Attacks, Scale, CacheCompare and RsaCompare experiments. Separate RogueGateway and DoS configurations are also implemented; their dedicated counters are collected by the analyser when those result files are generated.
 
-**Modelled assumptions.** Cryptographic operations are modelled as CPU service times (assumed desktop-class timings scaled by a per-module cpuSlowdown: devices 8x, gateway 1x; values in simulation/Common.h), not executed RSA/ECDH/AES code. Accept/reject decisions and byte counts are modelled for the revised protocol; the checked-in numeric result tables and charts are from the earlier revision and must not be presented as results for this hardened revision until the experiments are rerun. Delays remain predictions under assumed timings, not cryptographic benchmarks.
+**Modelled assumptions.** Cryptographic operations are represented by CPU service-time assumptions (see `simulation/Common.h`), not executed RSA/ECDH/AES code. Accept/reject decisions and byte counts are outcomes of the simulated state machine and packet-size model. Delay and CPU-utilisation figures are predictions under the assumed timings, not real cryptographic benchmarks.
 
-Key modelled results:
+### A.1 Attack decisions
 
-- **Re-run required.** Previous scale and RSA-comparison figures were produced before session binding and corrected packet sizes were added. They are not reported as results for this revision; regenerate them with `./run_all.sh all`.
+Across the three Attacks repetitions, the gateway accepted 1,779 of 1,801 honest packets (98.78%), and accepted none of the forged, replayed, modified or revoked packets. The model recorded three misbehaving-device packets as cryptographically valid; those packets were subsequently handled by the plausibility-monitoring, tracing and revocation workflow. See the full decision matrix and Trusted Authority counters in `results/simulation/summary.md`.
+
+### A.2 Scale and caching
+
+The Scale experiment compares per-session pseudonyms (Mode A) with short-lived cached credentials (Mode B) for 5, 10, 20, 40 and 80 devices. Across those device counts, the modelled total device-side bytes per session were approximately 3,689–3,827 B for Mode A and 3,216–3,300 B for Mode B, a reduction of roughly 12.8–14.4% depending on the device count. Mean authentication delay was approximately 41.30–41.42 ms for Mode A and 40.57–40.70 ms for Mode B under the assumed CPU timings.
+
+Do not confuse this total-session traffic reduction with the handshake-only wire-size estimate: a full exchange is estimated at 2,310 B, while a later cached exchange is estimated at 1,510 B (about 34.6% fewer handshake bytes). The simulation's bytes/session metric also includes the modeled REQ and subsequent DATA traffic, so its percentage reduction is smaller.
+
+### A.3 Additional attack configurations
+
+The `RogueGateway` configuration exercises rejection of a forged M1 challenge. The device records `rogueGatewayRejects`, and the attacker records `rogueGatewayChallengesSent`; the expected behavior is rejection of the invalid gateway signature and no session completion from that rogue challenge.
+
+The `DoS` configuration sends unauthenticated REQ traffic at 1 kHz and applies a per-source minimum challenge interval of 100 ms. The gateway records `rateLimitedRequests`; the attacker records `floodRequestsSent`. These configurations are included in the `all` runner target. Their dedicated numerical summaries are generated by `simulation/analyze_sim.py` when the corresponding `.sca` files are present. The checked-in aggregate table currently reports the four experiment groups listed in A.1–A.2; do not quote RogueGateway or DoS numeric outcomes until those dedicated runs have been generated and summarized.
+
+### A.4 Limitations
+
+The simulation does not execute real cryptographic primitives, model RF jamming or distributed spoofed-source floods, or represent network-layer identifiers and traffic-analysis leakage. Rate limiting is a mitigation, not a guarantee of availability. See `simulation/README.md` for build instructions, model assumptions and further limitations.
+
 
