@@ -1,6 +1,6 @@
 # OMNeT++ simulation — Smart Home IoT authentication
 
-This directory implements the simulation summarised in Appendix A of
+This directory implements the simulation described in Appendix A of
 [`../README.md`](../README.md) for the hybrid protocol of §5: **RSA-PSS + ECDH P-256 +
 HKDF-SHA-256 + AES-128-GCM**, rotating pseudonyms, gateway credential
 caching, TA tracing and revocation.
@@ -133,7 +133,7 @@ and PNG charts next to it.
 | `RsaCompare` | RSA-2048 vs RSA-3072 | 20 devices, both key sizes, 2 reps |
 | `SlowDevices` | What-if: constrained CPUs | `Scale` grid with device `cpuSlowdown = 30` (assumption) |
 
-The gateway checks that every DATA packet's SID and transcript binding match the active session, and that SID/transcript are covered by the AES-GCM AAD. A packet from an older or different session is counted as `badSession` and rejected. Revocation processing removes matching active sessions as well as cached credentials. Active sessions also expire after `sessionLifetime` (default 12 s); keep this aligned with `IoTDevice.sessionDuration`. Rate limiting uses the actual radio sender recorded by `Medium`, not the packet's claimed `originModule`. The device records `rogueGatewayRejects`; the rogue-gateway
+The gateway checks that every DATA packet's SID and transcript binding match the active session, and that SID/transcript are covered by the AES-GCM AAD. A packet from an older or different session is rejected and counted in the relevant decision counter. Revocation processing removes matching active sessions as well as cached credentials. Active sessions also expire after `sessionLifetime` (default 12 s); keep this aligned with `IoTDevice.sessionDuration`. Rate limiting uses the actual radio sender recorded by `Medium`, not the packet's claimed `originModule`. The device records `rogueGatewayRejects`; the rogue-gateway
 attacker records `rogueGatewayChallengesSent`.
 
 Metrics: authentication delay (`IoTDevice.authDelay`),
@@ -172,7 +172,7 @@ utilisation and queueing delay (`procDelay`, `queueLength`).
 - Wire-size helpers in `Common.h` now calculate RSA-3072 full M2 = 1,305 B, cached M2 = 501 B, M3 = 432 B (436 B with cache tag), and M4 = 92 B. A full Mode-A exchange is 2,310 B; a later cached exchange is 1,510 B. These are application-layer estimates and exclude the initial REQ and lower-layer headers.
 - Each DATA record is individually RSA-PSS signed as well as AES-GCM protected. With a 32-byte payload and RSA-3072, the modeled DATA packet is 500 B (SID + transcript digest + sequence + payload + IV + GCM tag + signature). Each record adds one RSA sign and one RSA verify; the handshake totals above exclude DATA.
 - The simulation uses a deterministic transcript token and boolean verification outcomes for state-machine testing only. A production implementation must use canonical encoding, SHA-256, real RSA-PSS, ECDH, HKDF and AES-GCM.
-- The existing `results/simulation/` charts and summary were generated before this protocol-hardening revision. Re-run all experiments before citing numeric results for the updated code.
+- The checked-in `results/simulation/` summary was regenerated after the session-binding and packet-size changes. Re-run all experiments after any further model/code changes before citing the results.
 - The DoS experiment models per-source REQ throttling; it does not model RF jamming, distributed source spoofing, or full network-stack queue exhaustion. Rate limiting is a mitigation, not a proof of availability.
 
 The `replayer` also resends captured DATA records. Their original sequence number and transcript binding are unchanged, so the gateway rejects them as `replay` after the original record has been accepted. Every modeled DATA record carries an RSA-PSS signature outcome as well as its AES-GCM tag; tampering invalidates the tag and signed-record verification.
