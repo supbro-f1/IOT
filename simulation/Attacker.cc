@@ -47,6 +47,7 @@ class Attacker : public cSimpleModule, public RadioNode {
   cMessage* attackTimer_ = nullptr;
   long forged_ = 0, replayed_ = 0, tampered_ = 0;
   long rogueGatewayChallengesSent_ = 0;
+  long floodRequestsSent_ = 0;
   long forgedCounter_ = 0;
 
   void scheduleNext(simtime_t delay) {
@@ -80,6 +81,7 @@ void Attacker::initialize(int stage) {
   x_ = houseW - 1;
   y_ = houseH - 1 - 2 * getIndex();
   medium_->registerNode(this, this, true);
+  if (role_ == "flooder") scheduleAt(simTime() + 0.001, attackTimer_);
   if (hasGUI()) {
     double s = getParentModule()->par("displayScale").doubleValue();
     getDisplayString().setTagArg("p", 0, x_ * s);
@@ -90,6 +92,18 @@ void Attacker::initialize(int stage) {
 
 void Attacker::handleMessage(cMessage* msg) {
   if (msg == attackTimer_) {
+    if (role_ == "flooder") {
+      auto* req = new AuthPkt("REQ-flood");
+      req->kind = MK_REQ;
+      req->destModule = gatewayId_;
+      req->originModule = getId();
+      req->truth = T_FORGED;
+      req->setByteLength(32);
+      transmit(req);
+      ++floodRequestsSent_;
+      scheduleAt(simTime() + 0.001, attackTimer_);
+      return;
+    }
     if (!captured_.empty()) {
       AuthPkt* pkt = captured_.front();
       captured_.pop_front();
@@ -166,4 +180,5 @@ void Attacker::finish() {
   recordScalar("replayedSent", replayed_);
   recordScalar("tamperedSent", tampered_);
   recordScalar("rogueGatewayChallengesSent", rogueGatewayChallengesSent_);
+  recordScalar("floodRequestsSent", floodRequestsSent_);
 }
