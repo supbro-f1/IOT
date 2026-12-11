@@ -293,12 +293,13 @@ Result HomeGateway::doAuth(AuthPkt* pkt) {
 
   auto itp = pending_.find(pkt->sessionId);
   int deviceModule = itp->second.deviceModule;
+  const std::string qGw = itp->second.ephemeralPublicKey;
   pending_.erase(itp);
   if (!pseudo.empty()) usedPseudonyms_.insert(pseudo);
 
   long tag = pkt->cachedCred ? pkt->cacheTag : 0;
   const std::string binding = makeTranscriptBinding(pkt->sessionId, pkt->nonceGw,
-      pkt->nonceDev, itp->second.ephemeralPublicKey, pkt->ephemeralPublicKey,
+      pkt->nonceDev, qGw, pkt->ephemeralPublicKey,
       pseudo, pkt->credentialSerial, tag);
   if (!pkt->cachedCred && cacheEnabled_ && policy_ == "shortLived") {
     tag = nextTag_++;
