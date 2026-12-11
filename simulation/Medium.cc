@@ -32,6 +32,7 @@ void Medium::registerNode(cModule* mod, RadioNode* node, bool receives) {
 void Medium::transmit(cModule* from, const RadioNode* fromNode, cPacket* pkt) {
   Enter_Method_Silent();
   take(pkt);
+  if (auto* auth = dynamic_cast<AuthPkt*>(pkt)) auth->radioSourceModule = from->getId();
   ++transmissions_;
   bytesOnAir_ += double(pkt->getByteLength());
   const double fx = fromNode->posX(), fy = fromNode->posY();
