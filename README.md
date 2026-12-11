@@ -1015,7 +1015,7 @@ Across the three Attacks repetitions, the gateway accepted 1,779 of 1,801 honest
 
 ### A.2 Scale and caching
 
-The Scale experiment compares per-session pseudonyms (Mode A) with short-lived cached credentials (Mode B) for 5, 10, 20, 40 and 80 devices. Across those device counts, the modelled total device-side bytes per session were approximately 3,689–3,827 B for Mode A and 3,216–3,300 B for Mode B, a reduction of roughly 12.8–14.4% depending on the device count. Mean authentication delay was approximately 41.30–41.42 ms for Mode A and 40.57–40.70 ms for Mode B under the assumed CPU timings.
+The Scale experiment compares per-session pseudonyms (Mode A) with short-lived cached credentials (Mode B) for 5, 10, 20, 40 and 80 devices. Across those device counts, the modelled total device-side bytes per session were approximately 3,689–3,827 B for Mode A and 3,216–3,300 B for Mode B, a reduction of roughly 12.3–13.9% depending on the device count. Mean authentication delay was approximately 41.30–41.42 ms for Mode A and 40.57–40.70 ms for Mode B under the assumed CPU timings.
 
 Do not confuse this total-session traffic reduction with the handshake-only wire-size estimate: a full exchange is estimated at 2,310 B, while a later cached exchange is estimated at 1,510 B (about 34.6% fewer handshake bytes). The simulation's bytes/session metric also includes the modeled REQ and subsequent DATA traffic, so its percentage reduction is smaller.
 
