@@ -51,6 +51,7 @@ class HomeGateway : public cSimpleModule, public RadioNode {
     std::string pseudonym;
     std::string transcriptBinding;
     simtime_t expiresAt = SIMTIME_ZERO;
+    long lastDataSequence = 0;
     long cacheTag = 0;
   };
   struct CacheEntry {
@@ -264,7 +265,7 @@ simtime_t HomeGateway::dataCostUs(AuthPkt* pkt) {
   double t = cheapUs();
   auto it = active_.find(pkt->originModule);
   if (it != active_.end() && it->second.sessionId == pkt->sessionId)
-    t += aesUs();
+    t += aesUs() + rsaVerifyUs(rsaBits_);
   return us(t);
 }
 
@@ -365,7 +366,10 @@ Result HomeGateway::doData(AuthPkt* pkt) {
   if (it->second.expiresAt <= simTime()) { active_.erase(it); return R_NO_SESSION; }
   if (it->second.sessionId != pkt->sessionId ||
       it->second.transcriptBinding != pkt->transcriptBinding) return R_BAD_SESSION;
+  if (pkt->sequenceNumber <= it->second.lastDataSequence) return R_REPLAY;
   if (!pkt->aadBound || !pkt->tagValid) return R_BAD_TAG;
+  if (!pkt->sigValid) return R_BAD_SIG;
+  it->second.lastDataSequence = pkt->sequenceNumber;
   ++dataAccepted_;
   if (!pkt->plausible) {
     ++misbehaviourReports_;
