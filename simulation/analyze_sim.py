@@ -89,14 +89,14 @@ def focused_attacks(results_dir):
     """Report dedicated RogueGateway and DoS counters when result files exist."""
     specs = [
         ("RogueGateway", [
-            ("Attacker", "rogueGatewayChallengesSent"),
+            ("rogueGateway", "rogueGatewayChallengesSent"),
             ("device", "rogueGatewayRejects"),
             ("device", "sessionsCompleted"),
             ("gateway", "sessionsAccepted"),
             ("gateway", "challengesIssued"),
         ]),
         ("DoS", [
-            ("Attacker", "floodRequestsSent"),
+            ("flooder", "floodRequestsSent"),
             ("gateway", "rateLimitedRequests"),
             ("gateway", "challengesIssued"),
             ("gateway", "cpuUtilization"),
@@ -113,7 +113,7 @@ def focused_attacks(results_dir):
             for module, name, value in scalars:
                 for module_hint, scalar_name in counters:
                     if name == scalar_name and (
-                        (module_hint == "Attacker" and ".attacker[" in module) or
+                        (module_hint == "rogueGateway" and ".rogueGateway[" in module) or\n                        (module_hint == "flooder" and ".flooder[" in module) or
                         (module_hint == "device" and ".device[" in module) or
                         (module_hint == "gateway" and module.endswith(".gateway"))
                     ):
@@ -123,7 +123,7 @@ def focused_attacks(results_dir):
         for _, name in counters:
             if name in totals:
                 value = totals[name]
-                rendered = f"{value:.4f}" if name == "cpuUtilization" else str(int(value))
+                rendered = f"{value / len(files):.4f}" if name == "cpuUtilization" else str(int(value))
                 sections.append(f"| {name} | {rendered} |")
         if config == "RogueGateway":
             sections.append("")
