@@ -338,19 +338,22 @@ P_D \parallel N_G \parallel N_D
 \parallel Q_D \parallel SID
 \]
 
-The device signs the message\:
+The device signs a canonical, length-prefixed transcript containing the credential reference, both nonces, both ephemeral ECDH public keys, and the session identifier\:
 
 \[
-\sigma_D =
-Sign_{SK_D}(H(X_D))
+T = CredRef \parallel N_G \parallel N_D \parallel Q_G \parallel Q_D \parallel SID
+\]
+\[
+\sigma_D = Sign_{SK_D}(SHA256(T))
 \]
 
 The device sends\:
 
 \[
-M_2 =
-\{Cred_D,\sigma_{TA},N_D,Q_D,\sigma_D\}
+M_2 = \{Cred_D,\sigma_{TA},N_G,SID,N_D,Q_D,\sigma_D\}
 \]
+
+In cached mode, `Cred_D, sigma_TA` are replaced by the gateway-issued cache tag. The cache tag identifies the previously validated credential; it does not replace the session nonce, SID, ephemeral key, or device signature.
 
 The gateway performs the following checks, ordered cheapest first so bogus, replayed or revoked attempts are rejected before any RSA verification\:
 
@@ -384,25 +387,25 @@ They derive the session key\:
 K_S = HKDF\text{-}SHA256(Z,SID)
 \]
 
-The gateway creates a confirmation message\:
+The gateway and device independently compute the session transcript digest\:
 
 \[
-X_G = N_D \parallel N_G \parallel SID
+TH = SHA256(Canonical(T))
 \]
 
-It signs the confirmation\:
+The gateway signs the session identifier and transcript digest\:
 
 \[
-\sigma_{G2} = Sign_{SK_G}(H(X_G))
+\sigma_{G2} = Sign_{SK_G}(SHA256(SID \parallel TH))
 \]
 
 The gateway sends\:
 
 \[
-M_3 = \{SID,\sigma_{G2}\}
+M_3 = \{SID,TH,\sigma_{G2},[CacheTag]\}
 \]
 
-The device verifies the gateway signature. It also confirms that the received session identifier matches the current session.
+The device verifies the signature, SID, and exact transcript digest against its pending session. A valid signature from another session therefore cannot be substituted into this session.
 
 #### Message 4: Secure session confirmation
 
@@ -421,11 +424,11 @@ Where\:
 - \(K_S\) is the session key.
 - \(IV\) is a unique initialization vector.
 - \(Plaintext\) is the confirmation message.
-- \(AAD\) is authenticated additional data.
+- \(AAD = SID \parallel TH \parallel Direction \parallel ProtocolVersion\).
 - \(C\) is the ciphertext.
 - \(T\) is the authentication tag.
 
-The receiver verifies the authentication tag and decrypts the message.
+The SID and transcript digest are included as AAD, so the tag authenticates the confirmation's session context even though those fields are not encrypted. The receiver checks SID, TH, direction, and the GCM tag before accepting the session. Every protected DATA packet uses the same session binding in its AAD and is rejected if its SID or transcript digest does not match the active session.
 
 If verification succeeds, the secure session is established.
 
@@ -691,15 +694,19 @@ An attacker may still correlate sessions using\:
 
 Therefore, the system should use network-level privacy mechanisms where possible, such as MAC-address randomization and traffic-pattern reduction.
 
-### 7.8 Non-Repudiation
+### 7.8 Resistance to Man-in-the-Middle Attacks
 
-RSA-PSS signatures provide evidence that a message was signed using a particular private key.
+The gateway signs M1, including its fresh nonce, SID, and ephemeral ECDH public key. The device signs M2 over the credential reference, both nonces, both ephemeral ECDH public keys, and the same SID. M3 is signed over the SID and the SHA-256 transcript digest. An attacker who substitutes either ECDH public key or changes a nonce/SID causes signature or transcript verification to fail. M4 and subsequent DATA packets authenticate the SID and transcript digest as AES-GCM AAD. This protects the key agreement from unauthenticated key substitution, assuming certificate validation and private-key protection are correct.
 
-This supports non-repudiation when the signing key is securely controlled and the public key is reliably associated with the registered device.
+### 7.9 Resistance to Denial-of-Service Attacks
 
-AES-GCM and HMAC alone do not provide non-repudiation because the communicating parties share the same secret key.
+Cryptography does not by itself prevent radio jamming or packet-flooding. The gateway should apply per-source request rate limits, bounded pending-challenge state, short challenge expiry, cheap validation before RSA work, and queue limits. These controls reduce resource-exhaustion risk but cannot guarantee availability against a sufficiently capable RF jammer or distributed flood. The OMNeT++ model should report dropped/rate-limited requests separately from cryptographic authentication failures.
 
-However, a signature alone does not establish legal non-repudiation automatically. Secure key storage, reliable credential issuance, audit logs, and protection against key compromise are also required. \[1\]
+### 7.10 Non-Repudiation
+
+RSA-PSS signatures provide evidence that M1, M2, and M3 were signed using the corresponding private keys, provided key ownership is reliably certified and signing keys are protected. This supports attribution of the authentication exchange. AES-GCM telemetry is authenticated to parties sharing the session key, but does not independently provide non-repudiation. For commands, approvals, or other transactions that require individual non-repudiation, the sender must additionally sign the canonical transaction record and retain an auditable signed receipt.
+
+A signature alone does not establish legal non-repudiation automatically. Secure key storage, reliable credential issuance, trusted timestamps, audit logs, and key-compromise handling are also required. \[1\]
 
 ### 7.9 Remaining Limitations
 
@@ -854,61 +861,44 @@ M_1 = 16 + 65 + 16 + 384
 The credential contains\:
 
 \[
-Cred_D = P_D + PK_D + Expiry + Serial
+Cred_D = P_D + PK_D + Expiry + Serial = 16+384+8+16=424\ bytes
 \]
 
+The credential plus TA signature is 808 bytes. M2 additionally carries the gateway nonce (16 B), SID (16 B), device nonce (16 B), device ECDH public key (65 B), and device RSA-PSS signature (384 B)\:
+
 \[
-Cred_D = 16 + 384 + 8 + 16
+M_{2,full}=808+16+16+16+65+384
+\]
+\[
+\boxed{M_{2,full}=1305\ bytes}
 \]
 
-\[
-Cred_D = 424\ bytes
-\]
-
-The Trusted Authority signature adds 384 bytes\:
+In cached mode, the 808-byte credential presentation is replaced by a 4-byte cache tag\:
 
 \[
-Cred_D + \sigma_{TA} = 424 + 384 = 808
-\]
-
-The device authentication message also contains its nonce, ECDH public key, and RSA signature\:
-
-\[
-M_2 = 808 + 16 + 65 + 384
-\]
-
-\[
-\boxed{M_2 = 1273\ bytes}
+M_{2,cached}=4+16+16+16+65+384=501\ bytes
 \]
 
 ### 9.3 Message 3: Gateway Confirmation
 
-\[
-M_3 = SID + \sigma_{G2}
-\]
+M3 contains the SID (16 B), transcript digest (32 B), gateway signature (384 B), and an optional cache tag (4 B)\:
 
 \[
-M_3 = 16 + 384
+M_{3,full}=16+32+384=432\ bytes
 \]
-
 \[
-\boxed{M_3 = 400\ bytes}
+M_{3,cached}=16+32+384+4=436\ bytes
 \]
 
 ### 9.4 Message 4: Secure Confirmation
 
-The confirmation contains\:
-
-- 16 bytes of encrypted confirmation data.
-- 12 bytes of IV.
-- 16 bytes of authentication tag.
+M4 carries SID (16 B) and transcript digest (32 B) as authenticated context, plus 16 B ciphertext, 12 B IV, and 16 B GCM tag\:
 
 \[
-M_4 = 16 + 12 + 16
+M_4=16+32+16+12+16
 \]
-
 \[
-\boxed{M_4 = 44\ bytes}
+\boxed{M_4=92\ bytes}
 \]
 
 ### 9.5 Total Communication Cost
@@ -918,38 +908,28 @@ C_{total} = M_1 + M_2 + M_3 + M_4
 \]
 
 \[
-C_{total} = 481 + 1273 + 400 + 44
+C_{total} = 481 + 1305 + 432 + 92
 \]
 
 \[
-\boxed{C_{total} = 2198\ bytes}
+\boxed{C_{total} = 2310\ bytes}
 \]
 
 In bits\:
 
 \[
-2198 \times 8 = 17584\ bits
+2310 \times 8 = 18480\ bits
 \]
 
-(Estimated total: 2,198 bytes)
+(Estimated full-presentation total: 2,310 bytes; excludes the initial REQ and lower-layer headers.)
 
-This estimate represents the four application-layer messages for one complete session, assuming the device presents a credential containing an RSA-3072 public key and a Trusted Authority signature.
+This estimate represents the four application-layer messages for one complete per-session-credential authentication, including the session-binding fields.
 
 ### 9.6 Effect of Credential Caching
 
 If the gateway has already validated a credential and the protocol permits its reuse, the credential and its Trusted Authority signature do not need to be transmitted again. Instead, the device presents a 4-byte cache tag issued by the gateway in the previous session's M3, by which the gateway retrieves the validated credential. Some credential reference must be sent: omitting it altogether would leave the gateway unable to identify the cache entry among multiple devices.
 
-The net reduction is\: 808 bytes of credential and TA signature are replaced by a 4-byte cache tag, saving\:
-
-\[
-808 - 4 = 804\ bytes
-\]
-
-The resulting communication cost is\:
-
-\[
-2198 - 804 = 1394\ bytes
-\]
+The net reduction is 808 bytes of credential and TA signature replaced by a 4-byte cache tag, saving 804 bytes. A cached session therefore costs 1,510 bytes (481 + 501 + 436 + 92), compared with 2,314 bytes for the first full presentation in short-lived mode (481 + 1,305 + 436 + 92). For strict per-session pseudonyms, M3 has no cache tag and the full-session total is 2,310 bytes.
 
 However, this optimization means the same pseudonym and public key may be reused across multiple sessions during the credential's validity period. This weakens unlinkability during that period.
 
