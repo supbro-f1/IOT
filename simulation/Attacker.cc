@@ -155,7 +155,7 @@ void Attacker::handleMessage(cMessage* msg) {
     // the simulation resolves by module order.
     captured_.push_back(fake);
     scheduleNext(uniform(0.001, 0.005));
-  } else if (role_ == "replayer" && pkt->kind == MK_M2 && pkt->truth == T_HONEST) {
+  } else if (role_ == "replayer" && (pkt->kind == MK_M2 || pkt->kind == MK_DATA) && pkt->truth == T_HONEST) {
     if (uniform(0, 1) > captureProb_) { delete pkt; return; }
     auto* copy = pkt->dup();
     copy->truth = T_REPLAYED;  // statistics label only
