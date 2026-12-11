@@ -18,7 +18,7 @@ class TrustedAuthority : public cSimpleModule {
   struct Credential {
     bool ok = false;
     bool refusedRevoked = false;
-    long pseudonym = -1;
+    std::string pseudonym;
     long serial = 0;
     simtime_t expiry = SIMTIME_ZERO;
     std::string realId;
@@ -30,9 +30,9 @@ class TrustedAuthority : public cSimpleModule {
   // Refused (ok=false, refusedRevoked=true) once the device is revoked.
   Credential issue(int moduleId);
   // A receiver (the gateway) reports implausible, validly protected data.
-  void reportMisbehaviour(long pseudonym, int reporterId);
+  void reportMisbehaviour(const std::string& pseudonym, int reporterId);
   // Ground truth for statistics: module id behind a pseudonym (-1 if none).
-  int ownerOf(long pseudonym) const;
+  int ownerOf(const std::string& pseudonym) const;
 
  protected:
   void initialize() override;
@@ -54,13 +54,12 @@ class TrustedAuthority : public cSimpleModule {
   simsignal_t reportToRevokeSignal_;
 
   std::map<int, std::string> realIdByModule_;
-  std::map<long, Mapping> byPseudonym_;
-  std::map<std::string, std::vector<long>> pseudonymsByRealId_;
+  std::map<std::string, Mapping> byPseudonym_;
+  std::map<std::string, std::vector<std::string>> pseudonymsByRealId_;
   std::set<std::string> revokedRealIds_;
-  std::set<long> reportedPseudonyms_;
-  std::vector<std::pair<long, simtime_t>> pendingReports_;
+  std::set<std::string> reportedPseudonyms_;
+  std::vector<std::pair<std::string, simtime_t>> pendingReports_;
 
-  long nextPseudonym_ = 100000;
   long nextSerial_ = 1;
   long issued_ = 0, refused_ = 0, traces_ = 0, tracesCorrect_ = 0, revocations_ = 0;
 };
