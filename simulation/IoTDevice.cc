@@ -72,6 +72,8 @@ class IoTDevice : public cSimpleModule, public RadioNode {
   long sessionId_ = -1;
 
   std::string pseudonym_;
+  std::string gatewayEphemeralKey_;
+  std::string transcriptBinding_;
   long serial_ = 0;
   long cacheTag_ = 0;
   simtime_t credExpiry_ = SIMTIME_ZERO;
@@ -268,6 +270,8 @@ void IoTDevice::handleMessage(cMessage* msg) {
     pkt->destModule = gatewayId_;
     pkt->originModule = getId();
     pkt->sessionId = sessionId_;
+    pkt->transcriptBinding = transcriptBinding_;
+    pkt->aadBound = true;
     pkt->tagValid = true;
     pkt->tagValue = (int)intrand(normalReadingMax_ + 1);
     if (role_ == "misbehaving" && !misbehaved_ && simTime() >= misbehaveAt_) {
@@ -277,7 +281,7 @@ void IoTDevice::handleMessage(cMessage* msg) {
       misbehaved_ = true;
       EV_INFO << realId_ << ": sending implausible sensor reading\n";
     }
-    pkt->setByteLength(payloadBytes_ + 12 + 16);
+    pkt->setByteLength(payloadBytes_ + 16 + 32 + 12 + 16);
     enqueue(JOB_ENCRYPT_DATA, pkt);
     scheduleAt(simTime() + telemetryInterval_ * uniform(0.9, 1.1), dataTimer_);
     return;
@@ -327,6 +331,7 @@ void IoTDevice::finishService(Job* job) {
       }
       sessionId_ = pkt->sessionId;
       std::string nonceGw = pkt->nonceGw;
+      gatewayEphemeralKey_ = pkt->ephemeralPublicKey;
       delete pkt;
       state_ = ST_WAIT_M3;
 
@@ -342,6 +347,7 @@ void IoTDevice::finishService(Job* job) {
       m2->sessionId = sessionId_;
       m2->nonceGw = nonceGw;
       m2->nonceDev = random128Hex(this);
+      m2->ephemeralPublicKey = random128Hex(this); // Q_D
       m2->truth = revokedAttempt_ ? T_REVOKED : T_HONEST;
       m2->sigValid = true;
       m2->credValid = !revokedAttempt_;
@@ -359,6 +365,9 @@ void IoTDevice::finishService(Job* job) {
         m2->setByteLength(m2FullBytes(rsaBits_));
         if (reuseFull) ++credentialReuses_;
       }
+      transcriptBinding_ = makeTranscriptBinding(sessionId_, m2->nonceGw,
+          m2->nonceDev, gatewayEphemeralKey_, m2->ephemeralPublicKey,
+          pseudonym_, serial_, useCached ? cacheTag_ : 0);
       ++usesOfCurrentCred_;
       maxUsesPerCredential_ = std::max(maxUsesPerCredential_, (long)usesOfCurrentCred_);
       if (credUsesLeft_ > 0) --credUsesLeft_;
@@ -370,7 +379,8 @@ void IoTDevice::finishService(Job* job) {
       transmit(pkt);
       break;
     case JOB_VERIFY_M3:
-      if (!pkt->sigValid || pkt->sessionId != sessionId_) {
+      if (!pkt->sigValid || pkt->sessionId != sessionId_ ||
+          pkt->transcriptBinding != transcriptBinding_) {
         ++verifyFailures_;
         delete pkt;
         abortSession("bad gateway confirmation in M3", uniform(0.5, 2.0));
@@ -381,7 +391,9 @@ void IoTDevice::finishService(Job* job) {
       state_ = ST_WAIT_M4;
       break;
     case JOB_DECRYPT_M4:
-      if (!pkt->tagValid) {
+      if (!pkt->tagValid || !pkt->aadBound ||
+          pkt->sessionId != sessionId_ ||
+          pkt->transcriptBinding != transcriptBinding_) {
         ++verifyFailures_;
         delete pkt;
         abortSession("bad AES-GCM tag in M4", uniform(0.5, 2.0));
